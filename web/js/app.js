@@ -93,9 +93,18 @@ V.home = {
     const weeks = Array.from({ length: 8 }, (_, i) => addDays(ws, -7 * (7 - i)));
     const groups = weeks.map(w => {
       const s = weekStats(w);
-      return { label: fmtDay(w, { day: 'numeric', month: 'short' }), parts: ['lift', 'basketball', 'run', 'other'].map(k => ({ cls: 'k-' + k, v: sum(s.by(k), loadOf), tip: `${KIND[k]}: ${sum(s.by(k), loadOf)} AU` })) };
+      return { label: fmtDay(w, { day: 'numeric', month: 'short' }), parts: ['lift', 'basketball', 'run', 'mobility', 'other'].map(k => ({ cls: 'k-' + k, v: sum(s.by(k), loadOf), tip: `${KIND[k]}: ${sum(s.by(k), loadOf)} AU` })) };
     });
     const lastWk = weekStats(addDays(ws, -7));
+    // hours, weights and per-activity numbers for this week vs last week (needs the sets, so it loads the full entries)
+    const recent = await api('/activities?from=' + addDays(ws, -7));
+    const thisA = recent.filter(a => a.day >= ws), lastA = recent.filter(a => a.day < ws);
+    const tw = HadidStats.summarize(thisA), lw = HadidStats.summarize(lastA), tk = HadidStats.byKind(thisA), lk = HadidStats.byKind(lastA);
+    const zero = HadidStats.summarize([]);
+    const wkKinds = HadidStats.KINDS.filter(k => tk[k] || lk[k]);
+    const extra = (k, c) => k === 'lift' ? `${fmtVol(c.volume10)} · ${c.sets} sets` : k === 'run' ? `${c.km} km`
+      : k === 'basketball' ? (() => { const g = thisA.filter(a => a.kind === 'basketball' && a.bball); return g.length ? `${sum(g, a => a.bball.pts)} pts in ${g.length} game${g.length === 1 ? '' : 's'}` : ''; })()
+      : k === 'mobility' ? `${sum(thisA.filter(a => a.kind === 'mobility'), a => a.items.length)} drills` : '';
     const planList = plan ? plan.items.map(id => exById(id)).filter(Boolean) : [];
     return H`
     <header class="top">
@@ -103,7 +112,8 @@ V.home = {
       <div class="stats">
         <div class="stat"><b data-count="${sk}">0</b><span>day streak</span></div>
         <div class="stat"><b><i data-count="${wk.days}">0</i><small>/${goal}</small></b><span>days trained</span></div>
-        <div class="stat"><b data-count="${wk.load}">0</b><span>load this week</span></div>
+        <div class="stat"><b><i data-count="${Math.round(tw.minutes / 6) / 10}" data-dec="1">0</i><small> h</small></b><span>trained ${deltaTag(tw.minutes, lw.minutes)}</span></div>
+        <div class="stat"><b data-count="${volNum(tw.volume10)}">0</b><span>${unit()} lifted ${deltaTag(tw.volume10, lw.volume10)}</span></div>
       </div>
     </header>
     ${(!todays.length && evening) ? H`<div class="nudge rise"><div><b>Log today?</b><span>Nothing logged yet. Takes under a minute.</span></div>
@@ -112,7 +122,7 @@ V.home = {
       <section class="hero rise">
         <button class="dial-btn" data-act="go" data-to="/log" aria-label="Log today">${plateDial({ frac: wk.days / goal, sub: fmtDay(t, { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase(), foot: sk ? `${sk} DAY STREAK` : 'START A STREAK', top: 'HADID · IRON · حديد', bottom: `${wk.days} OF ${goal} DAYS THIS WEEK` })}</button>
         <div class="quick">
-          ${['lift', 'run', 'basketball', 'other'].map(k => H`<button class="chip big k-${k}" data-act="go" data-to="/log/${k}"><i></i>${KIND[k]}</button>`)}
+          ${['lift', 'run', 'basketball', 'mobility', 'other'].map(k => H`<button class="chip big k-${k}" data-act="go" data-to="/log/${k}"><i></i>${KIND[k]}</button>`)}
         </div>
       </section>
       <div class="col">
@@ -133,8 +143,20 @@ V.home = {
         </section>
       </div>
     </div>
+    ${(!S.days.length && S.boot.local) || (!S.days.length) ? H`<section class="card wide rise" style="--i:2"><h2>Coming from an older version?</h2>
+      <p class="muted small">Bring your old logs with you. Pick the backup file or the CSV export you saved.</p>
+      <div class="row gap wrap">${S.boot.local ? H`<button class="btn" data-act="restore">Restore backup</button>` : ''}<button class="btn ${S.boot.local ? 'ghost' : ''}" data-act="import-csv">Import CSV</button></div>
+      <input type="file" id="restore-file" hidden><input type="file" id="csv-file" accept=".csv,text/csv,text/plain" hidden></section>` : ''}
     <section class="card wide rise" style="--i:3">
-      <div class="row between"><h2>Training load</h2><div class="legend"><span class="k-lift">Lifting</span><span class="k-basketball">Basketball</span><span class="k-run">Run</span><span class="k-other">Other</span></div></div>
+      <div class="row between"><h2>This week</h2><button class="btn ghost sm" data-act="go" data-to="/stats">All stats</button></div>
+      ${thisA.length ? H`<div class="timebar">${wkKinds.filter(k => tk[k]).map(k => H`<i class="k-${k}" style="flex:${tk[k].minutes || 1}" title="${KIND_SHORT[k]} ${fmtDur(tk[k].minutes)}"></i>`)}</div>
+        <ul class="wk-rows">${wkKinds.map(k => { const c = tk[k] || zero, p = lk[k] || zero; return H`<li class="k-${k}"><i class="dot"></i><b>${KIND_SHORT[k]}</b>
+          <span>${c.sessions} session${c.sessions === 1 ? '' : 's'}</span><span class="t">${fmtDur(c.minutes)} ${deltaTag(c.minutes, p.minutes)}</span><span class="x">${extra(k, c)}</span></li>`; })}</ul>`
+        : H`<p class="muted">Nothing logged this week yet.</p>`}
+      <p class="muted small">Last week: <b>${lw.sessions}</b> sessions · <b>${fmtDur(lw.minutes)}</b> · <b>${fmtVol(lw.volume10)}</b> lifted</p>
+    </section>
+    <section class="card wide rise" style="--i:4">
+      <div class="row between"><h2>Training load</h2><div class="legend"><span class="k-lift">Lifting</span><span class="k-basketball">Basketball</span><span class="k-run">Run</span><span class="k-mobility">Rehab</span><span class="k-other">Other</span></div></div>
       <p class="muted small">Duration × effort, every activity together. This week <b>${wk.load.toLocaleString('en-US')}</b> · last week <b>${lastWk.load.toLocaleString('en-US')}</b></p>
       ${barChart(groups, { h: 190 })}
     </section>`;
@@ -152,11 +174,13 @@ const KIND_DEFAULT = {
   lift: { duration: 60, rpe: 7, subtype: '' },
   run: { duration: 30, rpe: 6, subtype: 'easy' },
   basketball: { duration: 90, rpe: 7, subtype: 'practice' },
+  mobility: { duration: 25, rpe: 3, subtype: 'Mobility' },
   other: { duration: 30, rpe: 3, subtype: 'Walk' },
 };
 function newDraft(kind, tplId) {
   const day = S.logDay || todayStr(), d = KIND_DEFAULT[kind];
-  const dr = { id: 0, day, kind, subtype: d.subtype, text: '', duration: d.duration, rpe: d.rpe, notes: '', km: '', time: '', felt: 3, explosive: 0, points: '', newMuscle: {} };
+  const dr = { id: 0, day, kind, subtype: d.subtype, text: '', duration: d.duration, rpe: d.rpe, notes: '', km: '', time: '', felt: kind === 'mobility' ? 0 : 3, explosive: 0, points: '', newMuscle: {},
+    bb: emptyBB(), rv: emptyRV(), itemsText: '', areas: [], drillGroup: '' };
   if (kind === 'lift') {
     const tpl = tplId ? tplById(+tplId) : planFor(day);
     if (tpl) { dr.subtype = tpl.name; dr.text = tpl.items.map(id => exById(id)).filter(Boolean).map(e => e.name + ' ').join('\n'); }
@@ -169,7 +193,9 @@ function newDraft(kind, tplId) {
 }
 function draftFromActivity(a) {
   const dr = { id: a.id, day: a.day, kind: a.kind, subtype: a.subtype, text: '', duration: a.duration_min, rpe: a.rpe, notes: a.notes,
-    km: a.dist_m ? String(a.dist_m / 1000) : '', time: a.kind === 'run' ? String(a.duration_min) : '', felt: a.felt || 3, explosive: a.explosive, points: a.points || '', newMuscle: {} };
+    km: a.dist_m ? String(a.dist_m / 1000) : '', time: a.kind === 'run' ? String(a.duration_min) : '', felt: a.kind === 'mobility' ? (a.felt || 0) : (a.felt || 3), explosive: a.explosive, points: a.points || '', newMuscle: {},
+    bb: bbFromActivity(a), rv: rvFromActivity(a), itemsText: HadidDrills.toText(a.items), areas: [], drillGroup: '' };
+  if (a.kind === 'mobility') { const sp = HadidDrills.splitAreas(a.notes); dr.areas = sp.areas; dr.notes = sp.text; }
   if (a.kind === 'lift') {
     const lines = []; let cur = null;
     for (const s of a.sets) {
@@ -198,6 +224,11 @@ V.log = {
     } else if (KIND[a] && a !== 'rest') S.draft = newDraft(a, b);
     else S.draft = null;
     if (!S.draft) return logPicker();
+    if (S.draft.kind === 'basketball' || S.draft.kind === 'mobility' || S.draft.kind === 'other') {
+      const hist = await api('/activities?from=' + addDays(todayStr(), -120));
+      S.bbRem = HadidStats.reviews(hist.filter(x => x.kind === 'basketball'));
+      S.recentDrills = HadidStats.drills(hist).slice(0, 16);
+    }
     await ensureGhosts(S.draft.day);
     return logForm();
   },
@@ -209,9 +240,9 @@ function logPicker() {
   return H`
   <header class="top"><div><div class="eyebrow">Evening log</div><h1>What did you do?</h1></div>${dayPicker(day)}</header>
   <div class="picker">
-    ${['lift', 'run', 'basketball', 'other'].map((k, i) => H`<button class="tile rise k-${k}" style="--i:${i}" data-act="go" data-to="/log/${k}">
-      <i class="tile-ic">${raw(ICONS[k])}</i><b>${KIND[k]}</b><span>${{ lift: 'Type your sets, we parse them', run: 'Distance, time, pace', basketball: 'Practice, game or pickup', other: 'Walk, swim, stretching…' }[k]}</span></button>`)}
-    <button class="tile rest rise" style="--i:4" data-act="rest-for-day"><i class="tile-ic">${raw(ICONS.rest)}</i><b>Rest day</b><span>Keeps the streak. One tap.</span></button>
+    ${['lift', 'run', 'basketball', 'mobility', 'other'].map((k, i) => H`<button class="tile rise k-${k}" style="--i:${i}" data-act="go" data-to="/log/${k}">
+      <i class="tile-ic">${raw(ICONS[k])}</i><b>${KIND[k]}</b><span>${{ lift: 'Type your sets, we parse them', run: 'Distance, time, pace', basketball: 'Box score, practice review', mobility: 'Rehab, mobility, agility, plyo', other: 'Walk, swim, yoga…' }[k]}</span></button>`)}
+    <button class="tile rest rise" style="--i:5" data-act="rest-for-day"><i class="tile-ic">${raw(ICONS.rest)}</i><b>Rest day</b><span>Keeps the streak. One tap.</span></button>
   </div>
   ${logged.length ? H`<section class="card"><h2>Already logged ${relDay(day).toLowerCase()}</h2><ul class="today-list">${logged.map(a => H`<li><button data-act="go" data-to="/log/edit/${a.id}"><i class="dot k-${a.kind}"></i><span>${a.kind === 'rest' ? 'Rest day' : (a.subtype || KIND[a.kind])}</span><em>${a.kind === 'rest' ? '' : `${a.duration_min} min · RPE ${a.rpe}`}</em></button></li>`)}</ul></section>` : ''}`;
 }
@@ -219,6 +250,7 @@ const ICONS = {
   lift: '<svg viewBox="0 0 48 48"><rect x="2" y="21" width="44" height="6" rx="2"/><rect x="8" y="9" width="6" height="30" rx="2"/><rect x="34" y="9" width="6" height="30" rx="2"/><rect x="15" y="14" width="4" height="20" rx="1"/><rect x="29" y="14" width="4" height="20" rx="1"/></svg>',
   run: '<svg viewBox="0 0 48 48"><circle cx="30" cy="9" r="4"/><path d="M26 16l-8 6 3 5 6-3 3 7-6 9h5l6-9-3-9 5 2 3-5-8-4z"/></svg>',
   basketball: '<svg viewBox="0 0 48 48" fill="none" stroke-width="3"><circle cx="24" cy="24" r="18"/><path d="M6 24h36M24 6v36M11 11c8 6 8 20 0 26M37 11c-8 6-8 20 0 26"/></svg>',
+  mobility: '<svg viewBox="0 0 48 48" fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><circle cx="24" cy="9" r="4.5" fill="currentColor" stroke="none"/><path d="M24 16v13M24 20L12 27M24 20l12 7M24 29l-8 13M24 29l8 13"/></svg>',
   other: '<svg viewBox="0 0 48 48"><path d="M6 36c6-4 10-4 14 0s8 4 12 0 8-4 10 0v6H6z"/><circle cx="31" cy="14" r="5"/><path d="M12 30l10-8 8 4"/></svg>',
   rest: '<svg viewBox="0 0 48 48"><path d="M32 6a18 18 0 1 0 10 28A15 15 0 0 1 32 6z"/></svg>',
 };
@@ -261,7 +293,8 @@ function logForm() {
       <div class="field"><label>Sets <em>type freely, e.g. bench 60x8, 65x8, 70x6</em></label>
         <div class="typebox"><textarea id="lift-text" rows="9" spellcheck="false" autocomplete="off" placeholder="bench 60x8, 65x8, 70x6&#10;incline db 25x8 27.5x7&#10;& pushdown 50x15   (& = superset)">${d.text}</textarea><div id="ac" class="ac"></div></div>
         <div class="row gap wrap"><button class="btn ghost sm" data-act="copy-last">Copy last “${d.subtype || 'session'}”</button><button class="btn ghost sm" data-act="fill-tpl">Fill from template</button>
-          <span class="hint">Tab accepts a suggestion · w40x10 warm-up · d30x8 drop set · x10@8 RPE</span></div></div>
+          <span class="hint">Tab accepts a suggestion · w40x10 warm-up · d30x8 drop set · x10@8 RPE</span></div>
+        <div id="preview-slot"></div></div>
       ${effortBlock(d, true)}`,
     run: () => H`
       <div class="grid2"><div class="field"><label>Distance</label><div class="stepper"><input type="number" step="0.01" min="0" value="${d.km}" data-bind="km" placeholder="5.0"><span>km</span></div></div>
@@ -272,19 +305,28 @@ function logForm() {
       ${effortBlock(d, false)}`,
     basketball: () => H`
       <div class="field"><label>Session</label><div class="chips">${['practice', 'game', 'pickup'].map(x => H`<button class="chip ${d.subtype === x ? 'on' : ''}" data-act="sub" data-v="${x}">${x}</button>`)}</div></div>
-      <div class="grid2"><div class="field"><label>Minutes played</label><div class="stepper"><button class="icon" data-act="dur" data-d="-5">−</button><input type="number" min="0" value="${d.duration}" data-bind="duration"><span>min</span><button class="icon" data-act="dur" data-d="5">+</button></div></div>
-        <div class="field"><label>Points <em>optional</em></label><div class="stepper"><input type="number" min="0" value="${d.points}" data-bind="points" placeholder="–"></div></div></div>
+      <div class="field"><label id="dur-label">${d.subtype === 'practice' ? 'Duration' : 'Minutes played'}</label><div class="stepper"><button class="icon" data-act="dur" data-d="-5">−</button><input type="number" min="0" value="${d.duration}" data-bind="duration"><span>min</span><button class="icon" data-act="dur" data-d="5">+</button></div></div>
       <label class="switch"><input type="checkbox" data-bind="explosive" ${d.explosive ? 'checked' : ''}><i></i><span>Explosive session <em>jumps, sprints, contact</em></span></label>
-      ${effortBlock(d, false)}`,
+      <div id="bb-wrap">${bbBox(d)}</div>
+      ${effortBlock(d, false)}
+      <div id="rv-wrap">${reviewBlock(d)}</div>`,
+    mobility: () => H`
+      <div class="field"><label>Type</label><div class="chips">${HadidDrills.SUBTYPES.map(x => H`<button class="chip ${d.subtype === x ? 'on' : ''}" data-act="sub" data-v="${x}">${x}</button>`)}</div>
+        <input type="text" value="${d.subtype}" data-bind="subtype" placeholder="or type your own" class="mt"></div>
+      <div class="field"><label>Body area <em>tap all that apply</em></label><div class="chips" id="areas">${HadidDrills.AREAS.map(x => H`<button class="chip ${d.areas.includes(x) ? 'on' : ''}" data-act="area" data-v="${x}">${x}</button>`)}</div></div>
+      ${drillsBlock(d)}
+      <div class="field"><label>How does it feel now?</label><div class="chips">${['Worse', 'Same', 'A bit better', 'Better', 'Great'].map((x, i) => H`<button class="chip ${d.felt === i + 1 ? 'on' : ''}" data-act="felt" data-v="${i + 1}">${x}</button>`)}</div></div>
+      ${effortBlock(d, true)}`,
     other: () => H`
-      <div class="field"><label>What</label><div class="chips">${['Walk', 'Swim', 'Stretching', 'Cycling', 'Mobility'].map(x => H`<button class="chip ${d.subtype === x ? 'on' : ''}" data-act="sub" data-v="${x}">${x}</button>`)}</div>
+      <div class="field"><label>What</label><div class="chips">${['Walk', 'Swim', 'Cycling', 'Hiking', 'Yoga', 'Meditation'].map(x => H`<button class="chip ${d.subtype === x ? 'on' : ''}" data-act="sub" data-v="${x}">${x}</button>`)}</div>
         <input type="text" value="${d.subtype}" data-bind="subtype" placeholder="or type anything" class="mt"></div>
       <div class="field"><label>Duration</label><div class="stepper"><button class="icon" data-act="dur" data-d="-5">−</button><input type="number" min="0" value="${d.duration}" data-bind="duration"><span>min</span><button class="icon" data-act="dur" data-d="5">+</button></div></div>
+      ${drillsBlock(d)}
       ${effortBlock(d, false)}`,
   }[d.kind]();
   return H`<div id="log" class="log ${d.kind}">
     <header class="top"><div><div class="eyebrow">${edit ? 'Editing' : 'Evening log'}</div><h1>${KIND[d.kind]}</h1></div>${dayPicker(d.day)}</header>
-    ${edit ? '' : H`<nav class="kinds">${['lift', 'run', 'basketball', 'other'].map(k => H`<button class="${k === d.kind ? 'on' : ''} k-${k}" data-act="go" data-to="/log/${k}"><i></i>${KIND[k]}</button>`)}</nav>`}
+    ${edit ? '' : H`<nav class="kinds">${['lift', 'run', 'basketball', 'mobility', 'other'].map(k => H`<button class="${k === d.kind ? 'on' : ''} k-${k}" data-act="go" data-to="/log/${k}"><i></i>${KIND[k]}</button>`)}</nav>`}
     <div class="log-grid">
       <div class="log-main">${body}
         <div class="warn" id="warn" hidden></div>
@@ -316,7 +358,10 @@ function mountLog(root) {
   const d = S.draft;
   const ta = $('#lift-text', root);
   if (ta) { ta.addEventListener('keydown', acKey); ta.addEventListener('keyup', e => { if (!['ArrowUp', 'ArrowDown', 'Tab', 'Escape'].includes(e.key)) updateAC(); }); ta.addEventListener('click', updateAC); ta.addEventListener('blur', () => setTimeout(hideAC, 150)); }
-  refreshLift(); refreshWarn(); refreshLoad(); refreshPace();
+  // on a phone the live preview belongs right under the box you type in, not at the bottom of the page
+  const slot = $('#preview-slot', root), pv = $('#preview', root);
+  if (slot && pv && window.matchMedia && window.matchMedia('(max-width:700px)').matches) slot.appendChild(pv);
+  refreshLift(); refreshWarn(); refreshLoad(); refreshPace(); refreshBB(); refreshDrills();
   if (ta && !d.id) ta.focus();
   else if (!ta) { const f = $('.log-main input[type=number], .log-main input[type=text]', root); if (f && !d.id) f.focus(); }
 }
@@ -326,7 +371,9 @@ document.addEventListener('input', e => {
   if (!el.dataset || !el.dataset.bind || !S.draft || !$('#log')) return;
   const k = el.dataset.bind;
   if (k === 'day') { if (el.value) setLogDay(el.value); return; }
+  if (k.includes('.')) { const [o, f] = k.split('.'); S.draft[o][f] = el.value; return; }   // bb.opponent, rv.tips ...
   S.draft[k] = el.type === 'checkbox' ? (el.checked ? 1 : 0) : el.value;
+  if (k === 'itemsText') { refreshDrills(); return; }
   if (['duration', 'rpe'].includes(k)) S.draft[k] = parseInt(el.value, 10) || 0;
   if (k === 'duration') refreshLoad();
   if (k === 'km' || k === 'time') { refreshPace(); refreshLoad(); }
@@ -482,7 +529,13 @@ A.save = async el => {
     body.dist_m = Math.round((parseFloat(d.km) || 0) * 1000); body.duration_min = Math.round(parseTime(d.time)); body.felt = d.felt;
     if (!body.dist_m || !body.duration_min) return toast('Add a distance and a time', 'bad');
   }
-  if (d.kind === 'basketball') { body.explosive = d.explosive ? 1 : 0; body.points = parseInt(d.points, 10) || 0; }
+  if (d.kind === 'basketball') {
+    body.explosive = d.explosive ? 1 : 0; body.points = parseInt(d.points, 10) || 0;
+    const bb = bbPayload(d); if (bb) { body.bball = bb; body.points = bb.pts; }
+    const rv = rvPayload(d); if (rv) body.review = rv;
+  }
+  if (d.kind === 'mobility' || d.kind === 'other') body.items = HadidDrills.parse(d.itemsText);
+  if (d.kind === 'mobility') { body.notes = HadidDrills.joinAreas(d.areas, d.notes || ''); body.felt = d.felt || 0; if (!body.subtype.trim()) body.subtype = 'Mobility'; }
   if (!body.duration_min && d.kind !== 'lift') return toast('Add a duration', 'bad');
   if (!body.rpe) return toast('Pick an effort 1 to 10', 'bad');
   if (d.kind === 'other' && !body.subtype.trim()) body.subtype = 'Other';
@@ -533,7 +586,7 @@ document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && $('#save')) { e.preventDefault(); A.save($('#save')); return; }
   const typing = /INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '');
   if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
-  const map = { l: '/log', h: '/home', p: '/prs', t: '/plates', y: '/history', m: '/live' };
+  const map = { l: '/log', h: '/home', p: '/prs', t: '/plates', y: '/history', m: '/live', s: '/stats' };
   if (map[e.key.toLowerCase()]) { e.preventDefault(); go(map[e.key.toLowerCase()]); }
 });
 

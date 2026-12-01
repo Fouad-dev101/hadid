@@ -101,13 +101,37 @@ func seedDemo() error {
 		if dow >= 1 && dow <= 4 && rng.Intn(4) != 0 {
 			a := &ActIn{Day: day, Kind: "basketball", Subtype: "practice", DurationMin: 80 + rng.Intn(25), RPE: 6 + rng.Intn(3),
 				Explosive: boolInt(rng.Intn(3) == 0), Notes: ""}
+			if rng.Intn(5) < 3 {
+				a.Review = &ReviewIn{Rating: 2 + rng.Intn(4), Good: pick(rng, demoGood), Mistakes: pick(rng, demoMistakes), Tips: pick(rng, demoTips)}
+			}
 			if _, err := saveActivity(a); err != nil {
 				return err
 			}
 		}
 		if dow == 5 && rng.Intn(3) == 0 {
 			a := &ActIn{Day: day, Kind: "basketball", Subtype: "game", DurationMin: 28 + rng.Intn(14), RPE: 8 + rng.Intn(2),
-				Explosive: 1, Points: 6 + rng.Intn(14), Notes: fmt.Sprintf("Game day, week %d", wk+1)}
+				Explosive: 1, Notes: fmt.Sprintf("Game day, week %d", wk+1)}
+			tpa, twoa := 2+rng.Intn(5), 4+rng.Intn(6)
+			tpm, twom := tpa*(25+rng.Intn(20))/100, twoa*(40+rng.Intn(20))/100
+			fta := 2 + rng.Intn(5)
+			ftm := fta * (55 + rng.Intn(30)) / 100
+			us := 58 + rng.Intn(25)
+			res, them := "W", us-1-rng.Intn(14)
+			if rng.Intn(3) == 0 {
+				res, them = "L", us+1+rng.Intn(12)
+			}
+			a.BBall = &BBallIn{Result: res, TeamScore: us, OppScore: them, Opponent: pick(rng, demoOpp), Minutes: a.DurationMin - rng.Intn(6),
+				Pts: 2*twom + 3*tpm + ftm, FGM: twom + tpm, FGA: twoa + tpa, TPM: tpm, TPA: tpa, FTM: ftm, FTA: fta,
+				OReb: rng.Intn(4), DReb: 2 + rng.Intn(6), Ast: rng.Intn(5), Stl: rng.Intn(3), Blk: rng.Intn(3), Tov: rng.Intn(5), PF: rng.Intn(5)}
+			a.Review = &ReviewIn{Rating: 2 + rng.Intn(4), Good: pick(rng, demoGood), Mistakes: pick(rng, demoMistakes), Tips: pick(rng, demoTips)}
+			if _, err := saveActivity(a); err != nil {
+				return err
+			}
+		}
+		// rehab, mobility and agility twice a week
+		if (dow == 0 || dow == 3) && rng.Intn(6) != 0 {
+			v := demoMobility[(wk+dow)%len(demoMobility)]
+			a := &ActIn{Day: day, Kind: "mobility", Subtype: v.sub, DurationMin: v.min, RPE: v.rpe, Items: v.items}
 			if _, err := saveActivity(a); err != nil {
 				return err
 			}
@@ -142,3 +166,21 @@ func boolInt(b bool) int {
 	}
 	return 0
 }
+
+func pick(rng *rand.Rand, list []string) string { return list[rng.Intn(len(list))] }
+
+var (
+	demoGood     = []string{"Shot felt smooth", "Great defensive energy", "Good conditioning", "Finished at the rim"}
+	demoMistakes = []string{"Rushed my threes", "Lost my man off the ball", "Too many turnovers in drills", "Forced the drive"}
+	demoTips     = []string{"Keep my hands active on defense", "Breathe before every free throw", "Talk more on defense", "Use the off hand more"}
+	demoOpp      = []string{"Hilal", "Tetouan", "Nador", "Ajdir"}
+	demoMobility = []struct {
+		sub      string
+		min, rpe int
+		items    []ItemIn
+	}{
+		{"Mobility", 25, 3, []ItemIn{{Name: "Hip 90/90", Sets: 2, Secs: 45}, {Name: "Ankle rocks", Sets: 2, Reps: 15}, {Name: "Thoracic rotations", Sets: 2, Reps: 10}}},
+		{"Rehab", 30, 4, []ItemIn{{Name: "Copenhagen plank", Sets: 3, Secs: 25}, {Name: "Glute bridge", Sets: 3, Reps: 12}, {Name: "Band external rotation", Sets: 2, Reps: 15}}},
+		{"Agility", 35, 7, []ItemIn{{Name: "Ladder in-out", Sets: 4, Reps: 1, Note: "fast feet"}, {Name: "Cone drill", Sets: 5, Reps: 1}, {Name: "Lateral bounds", Sets: 3, Reps: 8}}},
+	}
+)

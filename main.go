@@ -28,7 +28,7 @@ import (
 var webFS embed.FS
 
 const (
-	appVersion  = "0.1.0"
+	appVersion  = "0.2.0"
 	portFirst   = 47820
 	portLast    = 47840
 	pingTimeout = 20 * time.Second

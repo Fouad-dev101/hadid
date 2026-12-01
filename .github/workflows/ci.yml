@@ -25,17 +25,27 @@ jobs:
           go vet ./...
           go build -o hadid-ci .
 
-      - name: Lift parser tests
-        run: node tests/parse_test.js
+      - name: Pure logic tests (parser, drills, stats)
+        run: |
+          node tests/parse_test.js
+          node tests/drills_test.js
+          node tests/stats_test.js
 
       - name: Phone build tests
         working-directory: mobile
         run: |
           npm ci
           node tools/build-www.js
+          node tests/store_test.js
           node tests/ui_flow.js
+          node tests/ui_v2.js
           node tests/native_flow.js
+          node ../tests/import_test.js
 
       - name: Phone backend matches the Go backend
         working-directory: mobile
         run: bash tools/ci-parity.sh
+
+      - name: Windows build (Go server and UI)
+        working-directory: mobile
+        run: bash tools/ci-desktop.sh

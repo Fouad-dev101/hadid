@@ -1,11 +1,17 @@
-# Hadid · حديد
+<h1 align="center">Hadid · حديد</h1>
 
-An evening-first training log for Windows. Lift, run, play ball, then spend under a minute writing it down. One small binary, no cloud, no account, your data stays in a SQLite file on your own machine.
+<p align="center"><b>The evening-first gym log.</b> Lift, run, play ball, then write it down in under a minute.<br>
+Type <code>bench 60x8, 65x8, 70x6</code> and Hadid does the rest. Free, offline, no account.</p>
 
-<p align="center"><img src="docs/screenshots/home.png" alt="Home: the Log today plate" width="760"></p>
+<p align="center">
+  <a href="https://github.com/Fouad-dev101/hadid/actions/workflows/ci.yml"><img src="https://github.com/Fouad-dev101/hadid/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Fouad-dev101/hadid/releases"><img src="https://img.shields.io/github/v/release/Fouad-dev101/hadid?include_prereleases&label=release&color=ff4d1a" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Windows%20%7C%20Android-0f0f0e?logo=windows&logoColor=white" alt="Windows and Android">
+  <img src="https://img.shields.io/badge/offline-first-3fb6a8" alt="Offline first">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Fouad-dev101/hadid?color=e3b341" alt="MIT license"></a>
+</p>
 
-> Screenshot slots live in `docs/screenshots/`. Run `run.bat --demo`, take the shots below, and drop them in.
-> `home.png` · `log-lift.png` · `pr-celebration.png` · `pr-wall.png` · `plates.png` · `history.png`
+<p align="center"><img src="docs/showcase.png" alt="Hadid on a phone: Log today, the set parser, a PR celebration and the PR wall" width="900"></p>
 
 ## Download
 
@@ -16,12 +22,27 @@ An evening-first training log for Windows. Lift, run, play ball, then spend unde
 
 Both are free, work offline and keep your data on your own device. All releases: [Releases page](https://github.com/Fouad-dev101/hadid/releases). Windows may warn "Windows protected your PC" and Android may show an "unknown developer" notice, because the app isn't signed with a paid certificate or on a store. Choose *More info, Run anyway* / *Install anyway*; the code is all here.
 
+### More screens
+
+| Stats | Basketball box score | Rehab & mobility |
+|---|---|---|
+| <img src="docs/screenshots/stats.png" width="240"> | <img src="docs/screenshots/box-score.png" width="240"> | <img src="docs/screenshots/rehab.png" width="240"> |
+
+| History | Plate calculator | Home |
+|---|---|---|
+| <img src="docs/screenshots/history.png" width="240"> | <img src="docs/screenshots/plates.png" width="240"> | <img src="docs/screenshots/home-v2.png" width="240"> |
+
 ## Why
 
 Most gym apps assume you are logging between sets. Hadid assumes you are on the couch at 9 pm and want to be done in a minute. Live logging exists, but it is the optional mode.
 
-## What it does (Stage A)
+## What it does
 
+- **A dashboard that shows where your time goes.** Sessions, hours and total weight lifted for every activity, this week against last week, plus a Stats screen with weekly charts, a lift-by-lift comparison and sets per muscle.
+- **Basketball box score.** Log a game or pickup with result, score, FG / 3PT / FT made and attempted, rebounds, assists, steals, blocks, turnovers and fouls. Points, shooting percentages, TS% and game score are worked out for you, with season averages on the Stats screen.
+- **Session reviews.** After basketball rate how it went, write what went well, your mistakes and tips to do more often. Your latest tips and mistakes come back as reminders next time you log.
+- **Rehab & mobility.** A section for rehab, prehab, mobility, agility, plyometrics and core: pick the body area, list the drills like `Copenhagen plank 3x30s`, say how it feels afterward.
+- **Import your old logs.** Settings → Import CSV restores sessions from any Hadid export, skipping what is already there.
 - **Log today, fast.** Home is one big button. Pick Lifting, Run, Basketball or Other. Every activity gets duration + effort (RPE 1-10), and weekly load is `duration × RPE`.
 - **Type your lifts like a note.** `bench 60x8, 65x8, 70x6` is parsed live into sets with a preview, exercise autocomplete, last-session "ghost" numbers, overload suggestions and *Copy last session*.
 - **PR engine.** Heaviest weight, estimated 1RM (Epley), best reps at a weight, and session volume. A new PR gets a stamp, confetti and a sound. The first time you log an exercise is a baseline, not a PR.

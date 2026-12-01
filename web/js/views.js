@@ -12,9 +12,21 @@ function actMeta(a) {
     const exs = unique(a.sets.map(s => s.ex_name)), work = a.sets.filter(s => s.kind !== 'warm').length;
     bits.push(`${exs.length} exercises`, `${work} sets`);
   }
-  if (a.kind === 'basketball' && a.points) bits.push(`${a.points} pts`);
-  if (a.kind === 'basketball' && a.explosive) bits.push('explosive');
+  if (a.kind === 'basketball') {
+    const b = a.bball;
+    if (b) {
+      if (b.result) bits.push(`${b.result}${b.team_score || b.opp_score ? ` ${b.team_score}–${b.opp_score}` : ''}`);
+      bits.push(`${b.pts} pts`, `${b.oreb + b.dreb} reb`, `${b.ast} ast`);
+    } else if (a.points) bits.push(`${a.points} pts`);
+    if (a.explosive) bits.push('explosive');
+  }
+  if (a.kind === 'mobility') {
+    const ar = HadidDrills.splitAreas(a.notes).areas; if (ar.length) bits.push(ar.join('/'));
+    if (a.items.length) bits.push(`${a.items.length} drills`);
+  }
+  if (a.kind === 'other' && a.items && a.items.length) bits.push(`${a.items.length} drills`);
   bits.push(`${a.duration_min} min`, `RPE ${a.rpe}`);
+  if (a.review && a.review.rating) bits.push('★'.repeat(a.review.rating) + '☆'.repeat(5 - a.review.rating));
   return bits.join(' · ');
 }
 V.history = {
@@ -26,7 +38,7 @@ V.history = {
     const keys = Object.keys(weeks).sort().reverse();
     return H`
     <header class="top"><div><div class="eyebrow">Everything you logged</div><h1>History</h1></div>
-      <div class="chips">${['all', 'lift', 'run', 'basketball', 'other', 'rest'].map(k => H`<button class="chip ${HF.kind === k ? 'on' : ''} ${k === 'all' ? '' : 'k-' + k}" data-act="hist-filter" data-k="${k}">${k === 'all' ? 'All' : KIND[k]}</button>`)}</div></header>
+      <div class="chips">${['all', 'lift', 'run', 'basketball', 'mobility', 'other', 'rest'].map(k => H`<button class="chip ${HF.kind === k ? 'on' : ''} ${k === 'all' ? '' : 'k-' + k}" data-act="hist-filter" data-k="${k}">${k === 'all' ? 'All' : KIND[k]}</button>`)}</div></header>
     ${keys.length ? keys.map(w => {
       const list = weeks[w], real = list.filter(a => a.kind !== 'rest');
       return H`<section class="week rise"><div class="week-head"><b>${fmtDay(w, { day: 'numeric', month: 'short' })} – ${fmtDay(addDays(w, 6), { day: 'numeric', month: 'short' })}</b><span>${real.length} sessions · load ${sum(real, loadOf).toLocaleString('en-US')}</span></div>
@@ -317,12 +329,16 @@ V.settings = {
         <div class="srow"><span>Auto rest timer</span>${seg('rest_auto', [['1', 'On'], ['0', 'Off']], setting('rest_auto') || '1')}</div>
         <div class="srow"><span>Rest beeps</span>${seg('rest_beep', [['1', 'On'], ['0', 'Off']], setting('rest_beep') || '1')}</div>
         <div class="srow"><span>Default bar</span>${seg('bar_kg', [['20', '20 kg'], ['15', '15 kg']], setting('bar_kg') || '20')}</div></section>
+      <section class="card rise" style="--i:2"><h2>Plates at your gym</h2>
+        <p class="muted small">Tap the plates your gym has. The plate calculator only uses these.</p>
+        <div class="platechips">${PLATE_CHOICES.map(p => H`<button class="chip ${platesOn().includes(p) ? 'on' : ''}" data-act="plate-toggle" data-p="${p}">${p}</button>`)}</div></section>
       <section class="card rise" style="--i:2"><h2>Your data</h2>
         ${b.local ? H`<p class="muted small">Everything stays on this phone, inside the app, and nothing is uploaded. <b>Uninstalling the app erases it</b>, so back up now and then and keep the file somewhere safe (Drive, or WhatsApp it to yourself).</p>
-          <div class="row gap wrap"><button class="btn" data-act="backup">Back up now</button><button class="btn ghost" data-act="restore">Restore backup</button><button class="btn ghost" data-act="export-csv">Export CSV</button><button class="btn ghost" data-act="prs-rebuild">Rebuild PRs</button></div>
-          <input type="file" id="restore-file" hidden>`
+          <div class="row gap wrap"><button class="btn" data-act="backup">Back up now</button><button class="btn ghost" data-act="restore">Restore backup</button><button class="btn ghost" data-act="export-csv">Export CSV</button><button class="btn ghost" data-act="import-csv">Import CSV</button><button class="btn ghost" data-act="prs-rebuild">Rebuild PRs</button></div>
+          <input type="file" id="restore-file" hidden><input type="file" id="csv-file" accept=".csv,text/csv,text/plain" hidden>`
         : H`<p class="muted small">Everything stays on this computer, in <code>${b.dataDir}</code>. A backup is made automatically once a day and the last 14 are kept.</p>
-          <div class="row gap wrap"><button class="btn" data-act="backup">Back up now</button><a class="btn ghost" href="/api/export.csv" download>Export CSV</a><button class="btn ghost" data-act="prs-rebuild">Rebuild PRs</button></div>`}</section>
+          <div class="row gap wrap"><button class="btn" data-act="backup">Back up now</button><a class="btn ghost" href="/api/export.csv" download>Export CSV</a><button class="btn ghost" data-act="import-csv">Import CSV</button><button class="btn ghost" data-act="prs-rebuild">Rebuild PRs</button></div>
+          <input type="file" id="csv-file" accept=".csv,text/csv,text/plain" hidden>`}</section>
       ${b.local ? '' : H`<section class="card rise" style="--i:3"><h2>Shortcuts</h2>
         <dl class="keys"><dt>L</dt><dd>Log today</dd><dt>H</dt><dd>Home</dd><dt>M</dt><dd>Live mode</dd><dt>P</dt><dd>PR wall</dd><dt>T</dt><dd>Plate calculator</dd><dt>Y</dt><dd>History</dd><dt>Ctrl ↵</dt><dd>Save the log</dd></dl></section>`}
     </div>`;
@@ -344,3 +360,134 @@ document.addEventListener('change', async e => {
   } catch (err) { toast(err.message, 'bad'); }
 });
 A['prs-rebuild'] = async () => { try { await api('/prs/rebuild', 'POST'); toast('PRs rebuilt from your history'); } catch (e) { toast(e.message, 'bad'); } };
+
+/* ================= Plates at your gym (settings) ================= */
+const PLATE_CHOICES = [25, 20, 15, 10, 5, 2.5, 1.25, 1, 0.5];
+const platesOn = () => String(setting('plates') || '').split(',').map(Number).filter(Boolean);
+A['plate-toggle'] = async el => {
+  const p = +el.dataset.p, cur = platesOn(), next = cur.includes(p) ? cur.filter(x => x !== p) : [...cur, p];
+  if (!next.length) return toast('Keep at least one plate', 'bad');
+  await saveSettings({ plates: next.sort((a, b) => b - a).join(',') }); render();
+};
+
+/* ================= Import a CSV export ================= */
+const IMP = { text: '', opts: { mobility: true, templates: true } };
+const idMapFor = () => { const m = new Map(); for (const e of S.boot.exercises) { m.set(HadidImport.norm(e.name), e.id); for (const al of String(e.aliases || '').split(',')) if (HadidImport.norm(al) && !m.has(HadidImport.norm(al))) m.set(HadidImport.norm(al), e.id); } return m; };
+async function planImport() {
+  return HadidImport.plan(IMP.text, { exercises: S.boot.exercises, existing: await api('/activities'), templates: S.boot.templates, opts: IMP.opts });
+}
+function importModal(p) {
+  const k = p.summary.kinds, kinds = Object.keys(k).map(x => `<b>${k[x]}</b> ${esc((KIND_SHORT[x] || x).toLowerCase())}`).join(' · ');
+  modal(H`<h3>Import your logs</h3>
+    ${p.summary.sessions ? H`<p class="muted">Found <b>${p.summary.sessions}</b> sessions on <b>${p.summary.days}</b> days (${fmtDay(p.summary.from, { day: 'numeric', month: 'short' })} to ${fmtDay(p.summary.to, { day: 'numeric', month: 'short', year: 'numeric' })}).</p>
+      <ul class="imp"><li>${raw(kinds)}</li><li><b>${p.summary.sets}</b> sets</li>
+        ${p.newExercises.length ? H`<li><b>${p.newExercises.length}</b> new exercises will be added to your library</li>` : ''}
+        ${p.templates.length ? H`<li><b>${p.templates.length}</b> workouts recreated: ${p.templates.map(t => t.name).join(', ')}</li>` : ''}
+        ${p.summary.moved ? H`<li><b>${p.summary.moved}</b> mobility / prehab entries go into Rehab & mobility</li>` : ''}
+        ${p.skipped ? H`<li><b>${p.skipped}</b> already in the app, skipped</li>` : ''}</ul>`
+      : H`<p class="muted">Nothing new to import. ${p.skipped ? `All ${p.skipped} sessions in this file are already in the app.` : 'The file has no sessions.'}</p>`}
+    <label class="switch"><input type="checkbox" id="imp-mob" ${IMP.opts.mobility ? 'checked' : ''}><i></i><span>Put mobility and prehab entries in Rehab & mobility</span></label>
+    <label class="switch"><input type="checkbox" id="imp-tpl" ${IMP.opts.templates ? 'checked' : ''}><i></i><span>Recreate my workouts from these sessions</span></label>
+    <div class="row end gap"><button class="btn ghost" data-act="modal-close">Cancel</button>${p.summary.sessions ? H`<button class="btn" id="imp-go" data-act="imp-go">Import ${p.summary.sessions} sessions</button>` : ''}</div>`);
+}
+A['import-csv'] = () => $('#csv-file').click();
+document.addEventListener('change', async e => {
+  const el = e.target;
+  if (el.id === 'csv-file' && el.files[0]) {
+    const f = el.files[0]; el.value = '';
+    try { IMP.text = await f.text(); importModal(await planImport()); } catch (err) { toast(err.message || 'Could not read that file', 'bad'); }
+  }
+  if ((el.id === 'imp-mob' || el.id === 'imp-tpl') && IMP.text) {
+    IMP.opts = { mobility: $('#imp-mob').checked, templates: $('#imp-tpl').checked };
+    try { importModal(await planImport()); } catch (err) { toast(err.message, 'bad'); }
+  }
+});
+A['imp-go'] = async el => {
+  el.disabled = true; el.textContent = 'Importing…';
+  try {
+    const p = await planImport(), ids = idMapFor();
+    for (const e of p.newExercises) { const r = await api('/exercises', 'POST', { id: 0, name: e.name, muscle: e.muscle, equipment: e.equipment, rest_sec: 90 }); ids.set(HadidImport.norm(e.name), r.id); }
+    const res = await api('/import', 'POST', { activities: HadidImport.payload(p, ids) });
+    for (const t of p.templates) await api('/templates', 'POST', { id: 0, name: t.name, items: t.exNames.map(n => ids.get(HadidImport.norm(n))).filter(Boolean) });
+    IMP.text = ''; closeModal(); await loadBoot(); S.ghostsFor = ''; await loadDays();
+    sfx.clank(); toast(`Imported ${res.imported} sessions`); go('/home');
+  } catch (err) { el.disabled = false; el.textContent = 'Try again'; toast(err.message, 'bad'); }
+};
+
+/* ================= Stats: where the time goes, weights, week-vs-week, basketball ================= */
+const STF = { range: 'week' };
+const STATS_RANGES = [['week', 'This week'], ['4w', '4 weeks'], ['12w', '12 weeks'], ['all', 'All time']];
+A['st-range'] = el => { STF.range = el.dataset.v; render(); };
+const hrs = min => Math.round(min / 6) / 10;
+
+V.stats = {
+  async render() {
+    const acts = await api('/activities'), HS = HadidStats;
+    const t = todayStr(), ws = weekStart(t), pw = addDays(ws, -7);
+    const from = { week: ws, '4w': addDays(ws, -21), '12w': addDays(ws, -77), all: '0000-01-01' }[STF.range];
+    const cur = HS.summarize(acts.filter(a => a.day >= ws)), prev = HS.summarize(acts.filter(a => a.day >= pw && a.day < ws));
+    const inR = acts.filter(a => a.day >= from), tot = HS.summarize(inR), kinds = HS.byKind(inR);
+    const klist = HS.KINDS.filter(k => kinds[k]);
+    const detail = k => {
+      const list = inR.filter(a => a.kind === k), c = kinds[k];
+      if (k === 'lift') return `${fmtVol(c.volume10)} · ${c.sets} sets`;
+      if (k === 'run') return `${c.km} km`;
+      if (k === 'mobility') return `${sum(list, a => a.items.length)} drills`;
+      if (k === 'basketball') { const b = HS.basketball(list); return b.n ? `${b.n} games · ${b.avg.pts} PPG` : ''; }
+      return '';
+    };
+    const wk12 = HS.weekly(acts, ws, 12), lab = w => fmtDay(w.start, { day: 'numeric', month: 'short' });
+    const timeGroups = wk12.map(w => ({ label: lab(w), parts: HS.KINDS.map(k => ({ cls: 'k-' + k, v: w.by[k] ? w.by[k].minutes / 60 : 0, tip: `${KIND_SHORT[k]}: ${fmtDur(w.by[k] ? w.by[k].minutes : 0)}` })) }));
+    const volGroups = wk12.map(w => ({ label: lab(w), parts: [{ cls: 'k-lift', v: volNum(w.total.volume10), tip: `${fmtVol(w.total.volume10)} · ${w.total.sets} sets` }] }));
+    const runGroups = wk12.map(w => ({ label: lab(w), parts: [{ cls: 'k-run', v: w.by.run ? w.by.run.km : 0, tip: `${w.by.run ? w.by.run.km : 0} km` }] }));
+    const hasRuns = wk12.some(w => w.by.run);
+    const lifts = HS.liftTable(acts, ws, pw).slice(0, 12);
+    const mA = HS.muscleSets(acts, ws), mB = HS.muscleSets(acts, pw), mMax = Math.max(1, ...Object.values(mA), ...Object.values(mB));
+    const muscles = MUSCLES.filter(m => mA[m] || mB[m]);
+    const bb = HS.basketball(acts), bbLast = bb.games.slice(-12);
+    const rv = HS.reviews(acts.filter(a => a.kind === 'basketball'));
+    const dr = HS.drills(acts.filter(a => a.kind === 'mobility' || a.kind === 'other')).slice(0, 8);
+    const mob = wk12.slice(-8).map(w => ({ label: lab(w), parts: [{ cls: 'k-mobility', v: w.by.mobility ? w.by.mobility.minutes : 0, tip: `${w.by.mobility ? fmtDur(w.by.mobility.minutes) : '0m'}` }] }));
+    const hasMob = acts.some(a => a.kind === 'mobility');
+    const topSet = x => (x.top.reps ? `${x.top.w10 ? fmtW(x.top.w10) : 'BW'}×${x.top.reps}` : '–');
+    const card = (label, c, p, fmt) => H`<div class="sumcard"><span>${label}</span><b>${fmt(c)}</b><div class="vs">${deltaTag(c, p)} <small>vs ${fmt(p)} last week</small></div></div>`;
+    return H`
+    <header class="top"><div><div class="eyebrow">Where your time and weight go</div><h1>Stats</h1></div>
+      <div class="chips">${STATS_RANGES.map(([v, l]) => H`<button class="chip ${STF.range === v ? 'on' : ''}" data-act="st-range" data-v="${v}">${l}</button>`)}</div></header>
+    <h2>This week vs last week</h2>
+    <div class="sumgrid rise">
+      ${card('Sessions', cur.sessions, prev.sessions, v => String(v))}
+      ${card('Time trained', cur.minutes, prev.minutes, fmtDur)}
+      ${card('Weight lifted', cur.volume10, prev.volume10, fmtVol)}
+      ${card('Load', cur.load, prev.load, v => v.toLocaleString('en-US'))}
+    </div>
+    <section class="card wide rise"><h2>Where your time goes <span class="muted small">· ${STATS_RANGES.find(r => r[0] === STF.range)[1].toLowerCase()}</span></h2>
+      ${klist.length ? H`<div class="timebar">${klist.map(k => H`<i class="k-${k}" style="flex:${kinds[k].minutes || 1}" title="${KIND_SHORT[k]} ${fmtDur(kinds[k].minutes)}"></i>`)}</div>
+        <div class="tblwrap"><table class="tbl"><thead><tr><th>Activity</th><th>Sessions</th><th>Time</th><th>Share</th><th class="hm">Avg effort</th><th>Details</th></tr></thead><tbody>
+        ${klist.map(k => H`<tr class="k-${k}"><td><i class="dot"></i>${KIND_SHORT[k]}</td><td>${kinds[k].sessions}</td><td>${fmtDur(kinds[k].minutes)}</td><td>${tot.minutes ? Math.round(kinds[k].minutes / tot.minutes * 100) : 0}%</td><td class="hm">${kinds[k].avgRpe}</td><td class="mute">${detail(k)}</td></tr>`)}
+        <tr><td><b>Total</b></td><td><b>${tot.sessions}</b></td><td><b>${fmtDur(tot.minutes)}</b></td><td>100%</td><td class="hm">${tot.avgRpe}</td><td class="mute">${fmtVol(tot.volume10)} lifted</td></tr></tbody></table></div>`
+        : H`<p class="muted">Nothing logged in this period.</p>`}
+    </section>
+    <div class="home-grid" style="margin-top:18px">
+      <section class="card rise"><h2>Hours per week</h2><div class="legend">${HS.KINDS.map(k => H`<span class="k-${k}">${KIND_TAG[k]}</span>`)}</div>${barChart(timeGroups, { h: 200, yFmt: v => v.toFixed(0) + 'h' })}</section>
+      <section class="card rise" style="--i:1"><h2>Weight lifted per week (${unit()})</h2>${barChart(volGroups, { h: 200, yFmt: v => (v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1) + 'k' : Math.round(v)) })}</section>
+    </div>
+    ${lifts.length ? H`<section class="card wide rise"><h2>Lifts: this week vs last week</h2>
+      <div class="tblwrap"><table class="tbl"><thead><tr><th>Exercise</th><th>Top set</th><th class="hm">Sets</th><th>Volume</th><th class="hm">Last wk top</th><th class="hm">Sets</th><th class="hm">Volume</th><th>Change</th></tr></thead><tbody>
+      ${lifts.map(r => H`<tr><td>${r.name}</td><td>${topSet(r.a)}</td><td class="hm">${r.a.sets || '–'}</td><td>${r.a.vol10 ? fmtVol(r.a.vol10) : '–'}</td><td class="mute hm">${topSet(r.b)}</td><td class="mute hm">${r.b.sets || '–'}</td><td class="mute hm">${r.b.vol10 ? fmtVol(r.b.vol10) : '–'}</td><td>${r.a.vol10 || r.b.vol10 ? deltaTag(r.a.vol10, r.b.vol10) : ''}</td></tr>`)}
+      </tbody></table></div></section>` : ''}
+    ${muscles.length ? H`<section class="card wide rise"><h2>Sets per muscle <span class="muted small">· bar = this week, grey = last week</span></h2>
+      ${muscles.map(m => H`<div class="musc"><span>${muscleName(m)}</span><div class="bar"><u style="width:${((mB[m] || 0) / mMax) * 100}%"></u><i style="width:${((mA[m] || 0) / mMax) * 100}%"></i></div><span>${mA[m] || 0} / ${mB[m] || 0}</span></div>`)}</section>` : ''}
+    ${hasRuns ? H`<section class="card wide rise"><h2>Running km per week</h2>${barChart(runGroups, { h: 170, yFmt: v => v.toFixed(0) })}</section>` : ''}
+    ${bb.n ? H`<section class="card wide rise"><h2>Basketball · ${bb.n} game${bb.n === 1 ? '' : 's'}${bb.wins + bb.losses ? ` · ${bb.wins}-${bb.losses}` : ''}</h2>
+      <div class="bbavg"><div><span>PPG</span><b>${bb.avg.pts}</b></div><div><span>RPG</span><b>${bb.avg.reb}</b></div><div><span>APG</span><b>${bb.avg.ast}</b></div><div><span>SPG</span><b>${bb.avg.stl}</b></div><div><span>BPG</span><b>${bb.avg.blk}</b></div><div><span>TOV</span><b>${bb.avg.tov}</b></div>
+        <div><span>FG%</span><b>${bb.fgPct === null ? '–' : bb.fgPct}</b></div><div><span>3P%</span><b>${bb.tpPct === null ? '–' : bb.tpPct}</b></div><div><span>FT%</span><b>${bb.ftPct === null ? '–' : bb.ftPct}</b></div><div><span>TS%</span><b>${bb.ts === null ? '–' : bb.ts}</b></div><div><span>Game score</span><b>${bb.avg.gmsc}</b></div></div>
+      <h2>Points per game</h2>${barChart(bbLast.map(g => ({ label: fmtDay(g.day, { day: 'numeric', month: 'short' }), parts: [{ cls: 'k-basketball', v: g.bball.pts, tip: `${g.bball.pts} pts${g.bball.opponent ? ' vs ' + g.bball.opponent : ''}` }] })), { h: 170, yFmt: v => Math.round(v) })}
+      ${bb.best ? H`<p class="muted small">Best game: <b>${bb.best.bball.pts} pts</b> on ${fmtDay(bb.best.day, { day: 'numeric', month: 'short' })}${bb.best.bball.opponent ? ' vs ' + bb.best.bball.opponent : ''}.</p>` : ''}</section>` : ''}
+    ${rv.list.length ? H`<section class="card wide rise"><h2>Training reviews${rv.avgRating ? ` · average ${rv.avgRating}/5 over ${rv.rated} sessions` : ''}</h2>
+      <div class="home-grid"><div><h2>Tips to do more often</h2>${rv.tips.length ? H`<ul class="tipslist">${rv.tips.slice(0, 6).map(x => H`<li>✓ ${x.text}<em>${relDay(x.day)}</em></li>`)}</ul>` : H`<p class="muted small">No tips written yet.</p>`}</div>
+        <div><h2>Mistakes to fix</h2>${rv.mistakes.length ? H`<ul class="tipslist">${rv.mistakes.slice(0, 6).map(x => H`<li>⚠ ${x.text}<em>${relDay(x.day)}</em></li>`)}</ul>` : H`<p class="muted small">No mistakes written yet.</p>`}</div></div></section>` : ''}
+    ${hasMob ? H`<section class="card wide rise"><h2>Rehab & mobility</h2><div class="home-grid"><div><p class="muted small">Minutes per week</p>${barChart(mob, { h: 150, yFmt: v => Math.round(v) })}</div>
+      <div><p class="muted small">Most done drills</p>${dr.length ? H`<ul class="tipslist">${dr.map(x => H`<li>${x.name}<em>${x.times}× · last ${relDay(x.last).toLowerCase()}</em></li>`)}</ul>` : H`<p class="muted small">Add drills when you log a session.</p>`}</div></div></section>` : ''}`;
+  },
+};

@@ -49,6 +49,29 @@ const D = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return `${d
   await both('POST', '/templates', { id: 0, name: 'Arms', items: [id('Hammer curls'), id('EZ-bar curls')] });
   await both('PUT', '/schedule', { rows: [{ dow: 3, template_id: null, label: 'Rest' }] });
 
+  // v0.2: box score, review, drills, mobility, bulk import
+  const BB = { result: 'W', team_score: 71, opp_score: 64, opponent: ' Hilal ', minutes: 31, pts: 99, fgm: 7, fga: 15, tpm: 2, tpa: 6, ftm: 3, fta: 4, oreb: 1, dreb: 5, ast: 4, stl: 2, blk: 1, tov: 3, pf: 2 };
+  const game = { id: 0, day: D(5), kind: 'basketball', subtype: 'game', duration_min: 34, rpe: 9, explosive: 1, points: 0, bball: BB, review: { rating: 4, good: 'Good D', mistakes: 'Rushed threes', tips: 'Breathe before FTs' }, sets: [] };
+  { const [a, b] = await both('POST', '/activities', game); assert.deepStrictEqual(strip(b), strip(a), 'POST game'); game.id = a.id; }
+  const emptyReview = { id: 0, day: D(4), kind: 'basketball', subtype: 'practice', duration_min: 80, rpe: 6, review: { rating: 0, good: ' ', mistakes: '', tips: '' }, bball: { result: 'X', pts: 5000, fgm: -4 } };
+  await both('POST', '/activities', emptyReview);
+  const mob = { id: 0, day: D(3), kind: 'mobility', subtype: 'Rehab', duration_min: 25, rpe: 3, items: [{ name: ' Copenhagen plank ', sets: 3, secs: 30 }, { name: '', sets: 1 }, { name: 'Glute bridge', sets: 3, reps: 12, note: 'slow' }, { name: 'Huge', sets: 99999, reps: -3 }] };
+  await both('POST', '/activities', mob);
+  await both('POST', '/activities', { id: 0, day: D(2), kind: 'other', subtype: 'Meditation', duration_min: 10, rpe: 1, items: [{ name: 'Box breathing', sets: 4, secs: 60 }] });
+  { const edit2 = { ...game, bball: { ...BB, pts: 1, fgm: 4, result: 'L' }, review: { rating: 2, good: '', mistakes: 'Late on help', tips: '' } }; const [a, b] = await both('POST', '/activities', edit2); assert.deepStrictEqual(strip(b), strip(a), 'edit game'); }
+  await both('POST', '/activities', { ...mob, id: (await goApi('GET', '/activities')).find(x => x.kind === 'mobility').id, items: [{ name: 'Hip 90/90', sets: 2, secs: 45 }] });
+  for (const bad of [{ day: D(1), kind: 'dance' }]) { const [ge, je] = await Promise.all([goApi('POST', '/activities', bad).catch(e => e.message), js.handle('POST', '/activities', bad).catch(e => e.message)]); assert.strictEqual(je, ge); }
+  {
+    const imp = { activities: [
+      { day: D(40), kind: 'lift', subtype: 'Imported', duration_min: 50, rpe: 7, notes: 'a, "quoted" note', sets: [S(row, 500, 8), S(row, 520, 8)] },
+      { day: D(39), kind: 'lift', subtype: 'Imported', duration_min: 50, rpe: 7, sets: [S(row, 560, 8)] },
+      { day: D(38), kind: 'mobility', subtype: 'Mobility', duration_min: 20, rpe: 2, items: [{ name: 'Cat cow', sets: 2, reps: 10 }] },
+      { day: D(37), kind: 'rest', subtype: 'Rest day' } ] };
+    const [a, b] = await both('POST', '/import', imp); assert.deepStrictEqual(b, a); console.log('same  POST /import', JSON.stringify(a));
+    const bad = { activities: [{ day: 'nope', kind: 'lift' }] };
+    const [ge, je] = await Promise.all([goApi('POST', '/import', bad).catch(e => e.message), js.handle('POST', '/import', bad).catch(e => e.message)]); assert.strictEqual(je, ge); console.log('same  import error:', ge);
+  }
+
   const checks = ['/bootstrap', '/activities', '/activities?from=' + D(16) + '&to=' + D(9), '/days', '/prs', '/ghosts?before=' + D(0), '/ghosts?before=' + D(12), '/lastlift?subtype=Chest%20%26%20Back&before=' + D(0), '/lastlift?subtype=Nope'];
   for (const c of checks) { const [a, b] = await both('GET', c); assert.deepStrictEqual(strip(b), strip(a), 'GET ' + c); console.log('same  GET', c.slice(0, 60)); }
 

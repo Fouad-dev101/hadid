@@ -7,7 +7,7 @@
  * as the desktop app's hadid.db.
  */
 (function (root) {
-  const APP_VERSION = '0.1.0';
+  const APP_VERSION = '0.2.0';
 
   const SCHEMA = [
     `CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL)`,
@@ -38,6 +38,22 @@
       exercise_id INTEGER NOT NULL REFERENCES exercises(id) ON DELETE CASCADE, pos INTEGER NOT NULL)`,
     `CREATE TABLE IF NOT EXISTS schedule(
       dow INTEGER PRIMARY KEY, template_id INTEGER REFERENCES templates(id) ON DELETE SET NULL, label TEXT NOT NULL DEFAULT '')`,
+    // v0.2: basketball box score, session reviews and drill lists. New tables only, so old files upgrade in place.
+    `CREATE TABLE IF NOT EXISTS bball_stats(
+      activity_id INTEGER PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
+      result TEXT NOT NULL DEFAULT '', team_score INTEGER NOT NULL DEFAULT 0, opp_score INTEGER NOT NULL DEFAULT 0,
+      opponent TEXT NOT NULL DEFAULT '', minutes INTEGER NOT NULL DEFAULT 0, pts INTEGER NOT NULL DEFAULT 0,
+      fgm INTEGER NOT NULL DEFAULT 0, fga INTEGER NOT NULL DEFAULT 0, tpm INTEGER NOT NULL DEFAULT 0, tpa INTEGER NOT NULL DEFAULT 0,
+      ftm INTEGER NOT NULL DEFAULT 0, fta INTEGER NOT NULL DEFAULT 0, oreb INTEGER NOT NULL DEFAULT 0, dreb INTEGER NOT NULL DEFAULT 0,
+      ast INTEGER NOT NULL DEFAULT 0, stl INTEGER NOT NULL DEFAULT 0, blk INTEGER NOT NULL DEFAULT 0, tov INTEGER NOT NULL DEFAULT 0, pf INTEGER NOT NULL DEFAULT 0)`,
+    `CREATE TABLE IF NOT EXISTS reviews(
+      activity_id INTEGER PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
+      rating INTEGER NOT NULL DEFAULT 0, good TEXT NOT NULL DEFAULT '', mistakes TEXT NOT NULL DEFAULT '', tips TEXT NOT NULL DEFAULT '')`,
+    `CREATE TABLE IF NOT EXISTS activity_items(
+      id INTEGER PRIMARY KEY AUTOINCREMENT, activity_id INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+      pos INTEGER NOT NULL, name TEXT NOT NULL, sets INTEGER NOT NULL DEFAULT 0, reps INTEGER NOT NULL DEFAULT 0,
+      secs INTEGER NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '')`,
+    `CREATE INDEX IF NOT EXISTS idx_items_act ON activity_items(activity_id)`,
     `CREATE TABLE IF NOT EXISTS checkins(
       day TEXT PRIMARY KEY, creatine INTEGER NOT NULL DEFAULT 0, protein INTEGER NOT NULL DEFAULT 0,
       bw10 INTEGER NOT NULL DEFAULT 0, arm_mm INTEGER NOT NULL DEFAULT 0)`,
@@ -70,7 +86,7 @@
     ['Pull', ['Barbell row', 'Pull-ups', 'Face pulls', 'Hammer curls', 'EZ-bar curls']],
   ];
   const SCHED = ['Chest & Back', 'Legs', 'Shoulders & Arms', '', 'Push', 'Pull', '']; // Mon..Sun
-  const DEFAULT_SETTINGS = { units: 'kg', theme: 'dark', sound: '1', rest_auto: '1', rest_beep: '1', bar_kg: '20', plates: '25,20,15,10,5,2.5,1.25', nudge_hour: '20', week_goal: '4', reduce_fx: '0' };
+  const DEFAULT_SETTINGS = { units: 'kg', theme: 'dark', sound: '1', rest_auto: '1', rest_beep: '1', bar_kg: '20', plates: '20,15,10,5,2.5,1.25', nudge_hour: '20', week_goal: '4', reduce_fx: '0' };
 
   const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
   const pad = n => String(n).padStart(2, '0');
@@ -121,6 +137,18 @@
   /* ---------- seeded PRNG for the demo data ---------- */
   function mulberry32(a) { return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
+  const DEMO = {
+    good: ['Shot felt smooth', 'Great defensive energy', 'Good conditioning', 'Finished at the rim'],
+    mistakes: ['Rushed my threes', 'Lost my man off the ball', 'Too many turnovers in drills', 'Forced the drive'],
+    tips: ['Keep my hands active on defense', 'Breathe before every free throw', 'Talk more on defense', 'Use the off hand more'],
+    opp: ['Hilal', 'Tetouan', 'Nador', 'Ajdir'],
+    mobility: [
+      { sub: 'Mobility', min: 25, rpe: 3, items: [{ name: 'Hip 90/90', sets: 2, secs: 45 }, { name: 'Ankle rocks', sets: 2, reps: 15 }, { name: 'Thoracic rotations', sets: 2, reps: 10 }] },
+      { sub: 'Rehab', min: 30, rpe: 4, items: [{ name: 'Copenhagen plank', sets: 3, secs: 25 }, { name: 'Glute bridge', sets: 3, reps: 12 }, { name: 'Band external rotation', sets: 2, reps: 15 }] },
+      { sub: 'Agility', min: 35, rpe: 7, items: [{ name: 'Ladder in-out', sets: 4, reps: 1, note: 'fast feet' }, { name: 'Cone drill', sets: 5, reps: 1 }, { name: 'Lateral bounds', sets: 3, reps: 8 }] },
+    ],
+  };
+
   function createStore(opts) {
     const SQL = opts.SQL, load = opts.load || (async () => null), save = opts.save || (async () => {});
     const demo = !!opts.demo, nowFn = opts.now || (() => new Date());
@@ -141,6 +169,13 @@
       db = bytes ? new SQL.Database(bytes) : new SQL.Database();
       run('PRAGMA foreign_keys = ON');
       for (const s of SCHEMA) run(s);
+      migrate();
+    }
+
+    // upgrades data created by older versions; safe to run on every start
+    function migrate() {
+      // v0.2: the old default plate set included 25 kg plates; most gyms (including his) top out at 20 kg
+      run(`UPDATE settings SET v='20,15,10,5,2.5,1.25' WHERE k='plates' AND v='25,20,15,10,5,2.5,1.25'`);
     }
 
     /* ----- persistence: export the whole file after every write ----- */
@@ -211,8 +246,21 @@
           }
           saveActivity(a);
         } else if ((dow === 3 || dow === 6) && R(2) === 0) saveActivity({ day, kind: 'rest', subtype: 'Rest day' });
-        if (dow >= 1 && dow <= 4 && R(4) !== 0) saveActivity({ day, kind: 'basketball', subtype: 'practice', duration_min: 80 + R(25), rpe: 6 + R(3), explosive: b(R(3) === 0) });
-        if (dow === 5 && R(3) === 0) saveActivity({ day, kind: 'basketball', subtype: 'game', duration_min: 28 + R(14), rpe: 8 + R(2), explosive: 1, points: 6 + R(14), notes: `Game day, week ${wk + 1}` });
+        const pick = list => list[R(list.length)];
+        if (dow >= 1 && dow <= 4 && R(4) !== 0) {
+          const a = { day, kind: 'basketball', subtype: 'practice', duration_min: 80 + R(25), rpe: 6 + R(3), explosive: b(R(3) === 0) };
+          if (R(5) < 3) a.review = { rating: 2 + R(4), good: pick(DEMO.good), mistakes: pick(DEMO.mistakes), tips: pick(DEMO.tips) };
+          saveActivity(a);
+        }
+        if (dow === 5 && R(3) === 0) {
+          const a = { day, kind: 'basketball', subtype: 'game', duration_min: 28 + R(14), rpe: 8 + R(2), explosive: 1, notes: `Game day, week ${wk + 1}` };
+          const tpa = 2 + R(5), twoa = 4 + R(6), tpm = Math.floor(tpa * (25 + R(20)) / 100), twom = Math.floor(twoa * (40 + R(20)) / 100), fta = 2 + R(5), ftm = Math.floor(fta * (55 + R(30)) / 100);
+          const us = 58 + R(25); let res = 'W', them = us - 1 - R(14); if (R(3) === 0) { res = 'L'; them = us + 1 + R(12); }
+          a.bball = { result: res, team_score: us, opp_score: them, opponent: pick(DEMO.opp), minutes: a.duration_min - R(6), pts: 2 * twom + 3 * tpm + ftm, fgm: twom + tpm, fga: twoa + tpa, tpm, tpa, ftm, fta, oreb: R(4), dreb: 2 + R(6), ast: R(5), stl: R(3), blk: R(3), tov: R(5), pf: R(5) };
+          a.review = { rating: 2 + R(4), good: pick(DEMO.good), mistakes: pick(DEMO.mistakes), tips: pick(DEMO.tips) };
+          saveActivity(a);
+        }
+        if ((dow === 0 || dow === 3) && R(6) !== 0) { const v = DEMO.mobility[(wk + dow) % DEMO.mobility.length]; saveActivity({ day, kind: 'mobility', subtype: v.sub, duration_min: v.min, rpe: v.rpe, items: v.items }); }
         if (dow === 6 && R(10) < 6) {
           const sub = ['easy', 'tempo', 'long'][wk % 3];
           let dist = 4500 + R(2000), pace = 6.4 - wk * 0.04;
@@ -254,10 +302,37 @@
         WHERE s.activity_id IN (SELECT a.id FROM activities a WHERE ${cond}) ORDER BY s.activity_id, s.pos`, args);
       const by = new Map();
       for (const s of sets) { if (!by.has(s.activity_id)) by.set(s.activity_id, []); by.get(s.activity_id).push(s); }
-      for (const a of acts) a.sets = by.get(a.id) || [];
+      const inActs = `SELECT a.id FROM activities a WHERE ${cond}`;
+      const bb = new Map(all(`SELECT * FROM bball_stats WHERE activity_id IN (${inActs})`, args).map(r => [r.activity_id, r]));
+      const rv = new Map(all(`SELECT * FROM reviews WHERE activity_id IN (${inActs})`, args).map(r => [r.activity_id, r]));
+      const itBy = new Map();
+      for (const r of all(`SELECT * FROM activity_items WHERE activity_id IN (${inActs}) ORDER BY activity_id, pos`, args)) { if (!itBy.has(r.activity_id)) itBy.set(r.activity_id, []); itBy.get(r.activity_id).push(r); }
+      for (const a of acts) { a.sets = by.get(a.id) || []; a.bball = bb.get(a.id) || null; a.review = rv.get(a.id) || null; a.items = itBy.get(a.id) || []; }
       return acts;
     }
+    const clampStat = v => clamp(int(v), 0, 999);
+    const BB_NUM = ['team_score', 'opp_score', 'minutes', 'pts', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'oreb', 'dreb', 'ast', 'stl', 'blk', 'tov', 'pf'];
+    // clamps the optional box score, review and drill list before they are stored (mirrors normalize() in api.go)
+    function normalize(inp) {
+      let bb = null, rv = null;
+      if (inp.bball) {
+        bb = { result: inp.bball.result === 'W' || inp.bball.result === 'L' ? inp.bball.result : '', opponent: str(inp.bball.opponent).trim() };
+        for (const k of BB_NUM) bb[k] = clampStat(inp.bball[k]);
+        inp.points = bb.pts;
+      }
+      if (inp.review) {
+        rv = { rating: clamp(int(inp.review.rating), 0, 5), good: str(inp.review.good), mistakes: str(inp.review.mistakes), tips: str(inp.review.tips) };
+        if (rv.rating === 0 && (rv.good + rv.mistakes + rv.tips).trim() === '') rv = null;
+      }
+      const items = [];
+      for (const it of inp.items || []) {
+        const name = str(it.name).trim(); if (!name || items.length >= 60) continue;
+        items.push({ name, sets: clamp(int(it.sets), 0, 9999), reps: clamp(int(it.reps), 0, 9999), secs: clamp(int(it.secs), 0, 9999), note: str(it.note) });
+      }
+      return { bb, rv, items };
+    }
     function saveActivity(inp) {
+      const ex = normalize(inp);
       const a = {
         id: int(inp.id), day: str(inp.day), kind: str(inp.kind), subtype: str(inp.subtype), duration_min: int(inp.duration_min), rpe: int(inp.rpe),
         dist_m: int(inp.dist_m), felt: int(inp.felt), explosive: int(inp.explosive), points: int(inp.points), notes: str(inp.notes),
@@ -271,7 +346,7 @@
         } else {
           run(`UPDATE activities SET day=?,kind=?,subtype=?,duration_min=?,rpe=?,dist_m=?,felt=?,explosive=?,points=?,notes=? WHERE id=?`,
             [a.day, a.kind, a.subtype, a.duration_min, a.rpe, a.dist_m, a.felt, a.explosive, a.points, a.notes, id]);
-          run('DELETE FROM sets WHERE activity_id=?', [id]);
+          for (const t of ['sets', 'bball_stats', 'reviews', 'activity_items']) run(`DELETE FROM ${t} WHERE activity_id=?`, [id]);
         }
         (inp.sets || []).forEach((s, i) => {
           const ex = int(s.exercise_id), reps = int(s.reps);
@@ -279,8 +354,20 @@
           const kind = s.kind === 'warm' || s.kind === 'drop' ? s.kind : 'work';
           run('INSERT INTO sets(activity_id,exercise_id,pos,grp,w10,reps,rpe10,kind,note) VALUES(?,?,?,?,?,?,?,?,?)', [id, ex, i, int(s.grp), int(s.w10), reps, int(s.rpe10), kind, str(s.note)]);
         });
+        if (ex.bb) run(`INSERT INTO bball_stats(activity_id,result,team_score,opp_score,opponent,minutes,pts,fgm,fga,tpm,tpa,ftm,fta,oreb,dreb,ast,stl,blk,tov,pf) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          [id, ex.bb.result, ex.bb.team_score, ex.bb.opp_score, ex.bb.opponent, ex.bb.minutes, ex.bb.pts, ex.bb.fgm, ex.bb.fga, ex.bb.tpm, ex.bb.tpa, ex.bb.ftm, ex.bb.fta, ex.bb.oreb, ex.bb.dreb, ex.bb.ast, ex.bb.stl, ex.bb.blk, ex.bb.tov, ex.bb.pf]);
+        if (ex.rv) run('INSERT INTO reviews(activity_id,rating,good,mistakes,tips) VALUES(?,?,?,?,?)', [id, ex.rv.rating, ex.rv.good, ex.rv.mistakes, ex.rv.tips]);
+        ex.items.forEach((it, i) => run('INSERT INTO activity_items(activity_id,pos,name,sets,reps,secs,note) VALUES(?,?,?,?,?,?,?)', [id, i, it.name, it.sets, it.reps, it.secs, it.note]));
         return id;
       });
+    }
+
+    // validates the parts every save path has in common and clamps the basic numbers (checkActivity in api.go)
+    function checkActivity(inp) {
+      if (!DAY_RE.test(str(inp.day))) fail(400, 'bad date');
+      if (!['lift', 'run', 'basketball', 'other', 'rest', 'mobility'].includes(inp.kind)) fail(400, 'unknown activity kind');
+      inp.duration_min = clamp(int(inp.duration_min), 0, 1440); inp.rpe = clamp(int(inp.rpe), 0, 10); inp.felt = clamp(int(inp.felt), 0, 5);
+      if (int(inp.dist_m) < 0) inp.dist_m = 0;
     }
 
     /* ----- routes (api.go) ----- */
@@ -307,15 +394,25 @@
     };
     routes['POST /activities'] = (q, body) => {
       const inp = body || {};
-      if (!DAY_RE.test(str(inp.day))) fail(400, 'bad date');
-      if (!['lift', 'run', 'basketball', 'other', 'rest'].includes(inp.kind)) fail(400, 'unknown activity kind');
-      inp.duration_min = clamp(int(inp.duration_min), 0, 1440); inp.rpe = clamp(int(inp.rpe), 0, 10); inp.felt = clamp(int(inp.felt), 0, 5);
-      if (int(inp.dist_m) < 0) inp.dist_m = 0;
+      checkActivity(inp);
       const id = saveActivity(inp);
       const later = one('SELECT COUNT(*) AS n FROM activities a JOIN sets s ON s.activity_id=a.id WHERE a.day > ? AND a.id != ?', [inp.day, id]).n;
       if (later > 0) rebuildAllPRs(); else detectPRs(id);
       const prs = all('SELECT p.*, e.name AS ex_name, e.equipment FROM prs p JOIN exercises e ON e.id=p.exercise_id WHERE p.activity_id=? ORDER BY p.id', [id]);
       return { id, prs };
+    };
+    // many activities in one go (CSV restore); PRs are rebuilt once at the end
+    routes['POST /import'] = (q, body) => {
+      const list = (body && body.activities) || [];
+      if (list.length > 5000) fail(400, 'too many activities in one import');
+      let n = 0;
+      list.forEach((inp, i) => {
+        inp.id = 0;
+        try { checkActivity(inp); } catch (e) { fail(400, `row ${i + 1}: ${e.message}`); }
+        saveActivity(inp); n++;
+      });
+      rebuildAllPRs();
+      return { imported: n };
     };
     routes['DELETE /activities/:id'] = (q, b, p) => {
       const id = Number(p.id); if (!Number.isInteger(id)) fail(400, 'bad id');
@@ -458,18 +555,24 @@
       return { ok: true, activities: one('SELECT COUNT(*) AS n FROM activities').n };
     }
 
+    // Same layout as api.go handleCSV: the first 15 columns are the original format, the rest carry v0.2 data.
     function exportCSV() {
-      const rows = all(`SELECT a.day, a.kind, a.subtype, a.duration_min, a.rpe, a.dist_m, a.explosive, a.points, a.notes,
-        COALESCE(e.name,'') AS ex, COALESCE(s.pos,0) AS pos, COALESCE(s.w10,0) AS w10, COALESCE(s.reps,0) AS reps, COALESCE(s.rpe10,0) AS rpe10, COALESCE(s.kind,'') AS skind
-        FROM activities a LEFT JOIN sets s ON s.activity_id=a.id LEFT JOIN exercises e ON e.id=s.exercise_id ORDER BY a.day, a.id, s.pos`);
+      const acts = loadActs('1=1').sort((x, y) => (x.day < y.day ? -1 : x.day > y.day ? 1 : x.id - y.id));
       const cell = v => { v = String(v); return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
       const kg1 = n => `${Math.floor(n / 10)}.${n % 10}`;
-      const out = [['day', 'activity', 'subtype', 'duration_min', 'effort_rpe', 'distance_km', 'explosive', 'points', 'notes', 'exercise', 'set_no', 'weight_kg', 'reps', 'set_rpe', 'set_kind']];
-      for (const x of rows) {
-        const distS = x.dist_m > 0 ? `${Math.floor(x.dist_m / 1000)}.${pad(Math.floor((x.dist_m % 1000) / 10))}` : '';
-        let setNo = '', w = '', r10 = '';
-        if (x.ex !== '') { setNo = x.pos + 1; w = kg1(x.w10); if (x.rpe10 > 0) r10 = kg1(x.rpe10); }
-        out.push([x.day, x.kind, x.subtype, x.duration_min, x.rpe, distS, x.explosive, x.points, x.notes, x.ex, setNo, w, x.reps, r10, x.skind]);
+      const BBC = ['result', 'team_score', 'opp_score', 'opponent', 'minutes', 'pts', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'oreb', 'dreb', 'ast', 'stl', 'blk', 'tov', 'pf'];
+      const out = [['day', 'activity', 'subtype', 'duration_min', 'effort_rpe', 'distance_km', 'explosive', 'points', 'notes', 'exercise', 'set_no', 'weight_kg', 'reps', 'set_rpe', 'set_kind',
+        'result', 'team_score', 'opp_score', 'opponent', 'minutes_played', 'pts', 'fgm', 'fga', 'tpm', 'tpa', 'ftm', 'fta', 'oreb', 'dreb', 'ast', 'stl', 'blk', 'tov', 'pf',
+        'review_rating', 'went_well', 'mistakes', 'tips', 'drill', 'drill_sets', 'drill_reps', 'drill_secs', 'drill_note']];
+      for (const a of acts) {
+        const distS = a.dist_m > 0 ? `${Math.floor(a.dist_m / 1000)}.${pad(Math.floor((a.dist_m % 1000) / 10))}` : '';
+        const base = [a.day, a.kind, a.subtype, a.duration_min, a.rpe, distS, a.explosive, a.points, a.notes];
+        const extras = [...BBC.map(c => (a.bball ? a.bball[c] : '')), ...(a.review ? [a.review.rating, a.review.good, a.review.mistakes, a.review.tips] : ['', '', '', ''])];
+        const noDrill = ['', '', '', '', ''];
+        const emit = (mid, drill) => out.push([...base, ...mid, ...extras, ...drill]);
+        for (const st of a.sets) emit([st.ex_name, st.pos + 1, kg1(st.w10), st.reps, st.rpe10 > 0 ? kg1(st.rpe10) : '', st.kind], noDrill);
+        for (const it of a.items) emit(['', '', '', 0, '', ''], [it.name, it.sets, it.reps, it.secs, it.note]);
+        if (!a.sets.length && !a.items.length) emit(['', '', '', 0, '', ''], noDrill);
       }
       return '\ufeff' + out.map(r => r.map(cell).join(',')).join('\r\n') + '\r\n';
     }
@@ -477,6 +580,6 @@
     return { ready, handle, exportDB, importDB, exportCSV, persist, _all: all, _e1rm: e1rm };
   }
 
-  const api = { createStore, e1rm, computePRs, APP_VERSION };
+  const api = { createStore, e1rm, computePRs, APP_VERSION, SCHEMA };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.HadidStoreLib = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -99,6 +100,7 @@ func registerAPI(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/activities", handleSaveActivity)
 	mux.HandleFunc("DELETE /api/activities/{id}", handleDeleteActivity)
 	mux.HandleFunc("POST /api/rest", handleRest)
+	mux.HandleFunc("POST /api/import", handleImport)
 	mux.HandleFunc("GET /api/ghosts", handleGhosts)
 	mux.HandleFunc("GET /api/lastlift", handleLastLift)
 	mux.HandleFunc("GET /api/days", handleDays)
@@ -205,12 +207,51 @@ func loadActs(cond string, args ...any) ([]M, error) {
 		id := toInt64(s["activity_id"])
 		by[id] = append(by[id], s)
 	}
+	bb, err := q(`SELECT * FROM bball_stats WHERE activity_id IN (SELECT a.id FROM activities a WHERE `+cond+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	rv, err := q(`SELECT * FROM reviews WHERE activity_id IN (SELECT a.id FROM activities a WHERE `+cond+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	its, err := q(`SELECT * FROM activity_items WHERE activity_id IN (SELECT a.id FROM activities a WHERE `+cond+`) ORDER BY activity_id, pos`, args...)
+	if err != nil {
+		return nil, err
+	}
+	bbBy, rvBy, itBy := map[int64]M{}, map[int64]M{}, map[int64][]M{}
+	for _, r := range bb {
+		bbBy[toInt64(r["activity_id"])] = r
+	}
+	for _, r := range rv {
+		rvBy[toInt64(r["activity_id"])] = r
+	}
+	for _, r := range its {
+		id := toInt64(r["activity_id"])
+		itBy[id] = append(itBy[id], r)
+	}
 	for _, a := range acts {
-		s := by[toInt64(a["id"])]
+		id := toInt64(a["id"])
+		s := by[id]
 		if s == nil {
 			s = []M{}
 		}
 		a["sets"] = s
+		if r, ok := bbBy[id]; ok {
+			a["bball"] = r
+		} else {
+			a["bball"] = nil
+		}
+		if r, ok := rvBy[id]; ok {
+			a["review"] = r
+		} else {
+			a["review"] = nil
+		}
+		it := itBy[id]
+		if it == nil {
+			it = []M{}
+		}
+		a["items"] = it
 	}
 	return acts, nil
 }
@@ -259,19 +300,59 @@ type SetIn struct {
 	Note       string `json:"note"`
 }
 
+type BBallIn struct {
+	Result    string `json:"result"`
+	TeamScore int    `json:"team_score"`
+	OppScore  int    `json:"opp_score"`
+	Opponent  string `json:"opponent"`
+	Minutes   int    `json:"minutes"`
+	Pts       int    `json:"pts"`
+	FGM       int    `json:"fgm"`
+	FGA       int    `json:"fga"`
+	TPM       int    `json:"tpm"`
+	TPA       int    `json:"tpa"`
+	FTM       int    `json:"ftm"`
+	FTA       int    `json:"fta"`
+	OReb      int    `json:"oreb"`
+	DReb      int    `json:"dreb"`
+	Ast       int    `json:"ast"`
+	Stl       int    `json:"stl"`
+	Blk       int    `json:"blk"`
+	Tov       int    `json:"tov"`
+	PF        int    `json:"pf"`
+}
+
+type ReviewIn struct {
+	Rating   int    `json:"rating"`
+	Good     string `json:"good"`
+	Mistakes string `json:"mistakes"`
+	Tips     string `json:"tips"`
+}
+
+type ItemIn struct {
+	Name string `json:"name"`
+	Sets int    `json:"sets"`
+	Reps int    `json:"reps"`
+	Secs int    `json:"secs"`
+	Note string `json:"note"`
+}
+
 type ActIn struct {
-	ID          int64   `json:"id"`
-	Day         string  `json:"day"`
-	Kind        string  `json:"kind"`
-	Subtype     string  `json:"subtype"`
-	DurationMin int     `json:"duration_min"`
-	RPE         int     `json:"rpe"`
-	DistM       int     `json:"dist_m"`
-	Felt        int     `json:"felt"`
-	Explosive   int     `json:"explosive"`
-	Points      int     `json:"points"`
-	Notes       string  `json:"notes"`
-	Sets        []SetIn `json:"sets"`
+	ID          int64     `json:"id"`
+	Day         string    `json:"day"`
+	Kind        string    `json:"kind"`
+	Subtype     string    `json:"subtype"`
+	DurationMin int       `json:"duration_min"`
+	RPE         int       `json:"rpe"`
+	DistM       int       `json:"dist_m"`
+	Felt        int       `json:"felt"`
+	Explosive   int       `json:"explosive"`
+	Points      int       `json:"points"`
+	Notes       string    `json:"notes"`
+	Sets        []SetIn   `json:"sets"`
+	BBall       *BBallIn  `json:"bball"`
+	Review      *ReviewIn `json:"review"`
+	Items       []ItemIn  `json:"items"`
 }
 
 func clamp(v, lo, hi int) int {
@@ -284,7 +365,40 @@ func clamp(v, lo, hi int) int {
 	return v
 }
 
+func clampStat(v int) int { return clamp(v, 0, 999) }
+
+// normalize clamps the optional box score, review and drill list before they are stored.
+func (in *ActIn) normalize() {
+	if b := in.BBall; b != nil {
+		if b.Result != "W" && b.Result != "L" {
+			b.Result = ""
+		}
+		for _, p := range []*int{&b.TeamScore, &b.OppScore, &b.Minutes, &b.Pts, &b.FGM, &b.FGA, &b.TPM, &b.TPA, &b.FTM, &b.FTA, &b.OReb, &b.DReb, &b.Ast, &b.Stl, &b.Blk, &b.Tov, &b.PF} {
+			*p = clampStat(*p)
+		}
+		b.Opponent = strings.TrimSpace(b.Opponent)
+		in.Points = b.Pts
+	}
+	if r := in.Review; r != nil {
+		r.Rating = clamp(r.Rating, 0, 5)
+		if r.Rating == 0 && strings.TrimSpace(r.Good+r.Mistakes+r.Tips) == "" {
+			in.Review = nil
+		}
+	}
+	items := make([]ItemIn, 0, len(in.Items))
+	for _, it := range in.Items {
+		it.Name = strings.TrimSpace(it.Name)
+		if it.Name == "" || len(items) >= 60 {
+			continue
+		}
+		it.Sets, it.Reps, it.Secs = clamp(it.Sets, 0, 9999), clamp(it.Reps, 0, 9999), clamp(it.Secs, 0, 9999)
+		items = append(items, it)
+	}
+	in.Items = items
+}
+
 func saveActivity(in *ActIn) (int64, error) {
+	in.normalize()
 	tx, err := db.Begin()
 	if err != nil {
 		return 0, err
@@ -305,8 +419,11 @@ func saveActivity(in *ActIn) (int64, error) {
 			in.Day, in.Kind, in.Subtype, in.DurationMin, in.RPE, in.DistM, in.Felt, in.Explosive, in.Points, in.Notes, id); err != nil {
 			return 0, err
 		}
-		if _, err := tx.Exec(`DELETE FROM sets WHERE activity_id=?`, id); err != nil {
-			return 0, err
+		for _, t := range []string{"sets", "bball_stats", "reviews", "activity_items"} {
+			col := "activity_id"
+			if _, err := tx.Exec(`DELETE FROM `+t+` WHERE `+col+`=?`, id); err != nil {
+				return 0, err
+			}
 		}
 	}
 	for i, s := range in.Sets {
@@ -322,7 +439,76 @@ func saveActivity(in *ActIn) (int64, error) {
 			return 0, err
 		}
 	}
+	if b := in.BBall; b != nil {
+		if _, err := tx.Exec(`INSERT INTO bball_stats(activity_id,result,team_score,opp_score,opponent,minutes,pts,fgm,fga,tpm,tpa,ftm,fta,oreb,dreb,ast,stl,blk,tov,pf)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			id, b.Result, b.TeamScore, b.OppScore, b.Opponent, b.Minutes, b.Pts, b.FGM, b.FGA, b.TPM, b.TPA, b.FTM, b.FTA, b.OReb, b.DReb, b.Ast, b.Stl, b.Blk, b.Tov, b.PF); err != nil {
+			return 0, err
+		}
+	}
+	if r := in.Review; r != nil {
+		if _, err := tx.Exec(`INSERT INTO reviews(activity_id,rating,good,mistakes,tips) VALUES(?,?,?,?,?)`, id, r.Rating, r.Good, r.Mistakes, r.Tips); err != nil {
+			return 0, err
+		}
+	}
+	for i, it := range in.Items {
+		if _, err := tx.Exec(`INSERT INTO activity_items(activity_id,pos,name,sets,reps,secs,note) VALUES(?,?,?,?,?,?,?)`, id, i, it.Name, it.Sets, it.Reps, it.Secs, it.Note); err != nil {
+			return 0, err
+		}
+	}
 	return id, tx.Commit()
+}
+
+// checkActivity validates the parts every save path has in common and clamps the basic numbers.
+func checkActivity(in *ActIn) string {
+	if !dayRe.MatchString(in.Day) {
+		return "bad date"
+	}
+	switch in.Kind {
+	case "lift", "run", "basketball", "other", "rest", "mobility":
+	default:
+		return "unknown activity kind"
+	}
+	in.DurationMin = clamp(in.DurationMin, 0, 1440)
+	in.RPE = clamp(in.RPE, 0, 10)
+	in.Felt = clamp(in.Felt, 0, 5)
+	if in.DistM < 0 {
+		in.DistM = 0
+	}
+	return ""
+}
+
+// handleImport stores many activities in one go (CSV restore) and rebuilds PRs once at the end.
+func handleImport(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Activities []ActIn `json:"activities"`
+	}
+	if err := readJSON(r, &body); err != nil {
+		fail(w, 400, "bad json")
+		return
+	}
+	if len(body.Activities) > 5000 {
+		fail(w, 400, "too many activities in one import")
+		return
+	}
+	n := 0
+	for i := range body.Activities {
+		in := &body.Activities[i]
+		in.ID = 0
+		if msg := checkActivity(in); msg != "" {
+			fail(w, 400, fmt.Sprintf("row %d: %s", i+1, msg))
+			return
+		}
+		if _, err := saveActivity(in); err != nil {
+			fail(w, 500, fmt.Sprintf("row %d: %v", i+1, err))
+			return
+		}
+		n++
+	}
+	if err := rebuildAllPRs(); err != nil {
+		log.Printf("pr rebuild after import: %v", err)
+	}
+	writeJSON(w, 200, M{"imported": n})
 }
 
 func handleSaveActivity(w http.ResponseWriter, r *http.Request) {
@@ -331,21 +517,9 @@ func handleSaveActivity(w http.ResponseWriter, r *http.Request) {
 		fail(w, 400, "bad json")
 		return
 	}
-	if !dayRe.MatchString(in.Day) {
-		fail(w, 400, "bad date")
+	if msg := checkActivity(&in); msg != "" {
+		fail(w, 400, msg)
 		return
-	}
-	switch in.Kind {
-	case "lift", "run", "basketball", "other", "rest":
-	default:
-		fail(w, 400, "unknown activity kind")
-		return
-	}
-	in.DurationMin = clamp(in.DurationMin, 0, 1440)
-	in.RPE = clamp(in.RPE, 0, 10)
-	in.Felt = clamp(in.Felt, 0, 5)
-	if in.DistM < 0 {
-		in.DistM = 0
 	}
 	id, err := saveActivity(&in)
 	if err != nil {
@@ -703,41 +877,76 @@ func handlePRs(w http.ResponseWriter, r *http.Request) {
 
 func kg1(w10 int64) string { return fmt.Sprintf("%d.%d", w10/10, w10%10) }
 
+var bbCols = []string{"result", "team_score", "opp_score", "opponent", "minutes", "pts", "fgm", "fga", "tpm", "tpa", "ftm", "fta", "oreb", "dreb", "ast", "stl", "blk", "tov", "pf"}
+
+// handleCSV exports every activity. The first 15 columns are the original format (so older exports and
+// importers keep working); the rest carry the box score, review and drill lists added in v0.2.
 func handleCSV(w http.ResponseWriter, r *http.Request) {
-	rows, err := q(`SELECT a.day, a.kind, a.subtype, a.duration_min, a.rpe, a.dist_m, a.explosive, a.points, a.notes,
-		COALESCE(e.name,'') AS ex, COALESCE(s.pos,0) AS pos, COALESCE(s.w10,0) AS w10, COALESCE(s.reps,0) AS reps,
-		COALESCE(s.rpe10,0) AS rpe10, COALESCE(s.kind,'') AS skind
-		FROM activities a LEFT JOIN sets s ON s.activity_id=a.id LEFT JOIN exercises e ON e.id=s.exercise_id
-		ORDER BY a.day, a.id, s.pos`)
+	acts, err := loadActs(`1=1`)
 	if err != nil {
 		fail(w, 500, err.Error())
 		return
 	}
+	sort.SliceStable(acts, func(i, j int) bool {
+		di, dj := acts[i]["day"].(string), acts[j]["day"].(string)
+		if di != dj {
+			return di < dj
+		}
+		return toInt64(acts[i]["id"]) < toInt64(acts[j]["id"])
+	})
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="hadid-export-`+time.Now().Format("2006-01-02")+`.csv"`)
 	_, _ = w.Write([]byte("\xef\xbb\xbf")) // BOM so Excel reads UTF-8
 	cw := csv.NewWriter(w)
-	_ = cw.Write([]string{"day", "activity", "subtype", "duration_min", "effort_rpe", "distance_km", "explosive", "points", "notes", "exercise", "set_no", "weight_kg", "reps", "set_rpe", "set_kind"})
-	for _, x := range rows {
-		dist := toInt64(x["dist_m"])
+	head := []string{"day", "activity", "subtype", "duration_min", "effort_rpe", "distance_km", "explosive", "points", "notes", "exercise", "set_no", "weight_kg", "reps", "set_rpe", "set_kind"}
+	head = append(head, "result", "team_score", "opp_score", "opponent", "minutes_played", "pts", "fgm", "fga", "tpm", "tpa", "ftm", "fta", "oreb", "dreb", "ast", "stl", "blk", "tov", "pf",
+		"review_rating", "went_well", "mistakes", "tips", "drill", "drill_sets", "drill_reps", "drill_secs", "drill_note")
+	_ = cw.Write(head)
+	itoa := func(v any) string { return strconv.FormatInt(toInt64(v), 10) }
+	for _, a := range acts {
+		dist := toInt64(a["dist_m"])
 		distS := ""
 		if dist > 0 {
 			distS = fmt.Sprintf("%d.%02d", dist/1000, (dist%1000)/10)
 		}
-		setNo, w10, rpe10 := "", "", ""
-		if x["ex"].(string) != "" {
-			setNo = strconv.FormatInt(toInt64(x["pos"])+1, 10)
-			w10 = kg1(toInt64(x["w10"]))
-			if toInt64(x["rpe10"]) > 0 {
-				rpe10 = kg1(toInt64(x["rpe10"]))
+		base := []string{a["day"].(string), a["kind"].(string), a["subtype"].(string), itoa(a["duration_min"]), itoa(a["rpe"]), distS, itoa(a["explosive"]), itoa(a["points"]), a["notes"].(string)}
+		extras := make([]string, 0, 23)
+		if bb, ok := a["bball"].(M); ok {
+			for _, c := range bbCols {
+				if c == "result" || c == "opponent" {
+					extras = append(extras, bb[c].(string))
+				} else {
+					extras = append(extras, itoa(bb[c]))
+				}
 			}
+		} else {
+			extras = append(extras, make([]string, len(bbCols))...)
 		}
-		_ = cw.Write([]string{
-			x["day"].(string), x["kind"].(string), x["subtype"].(string),
-			strconv.FormatInt(toInt64(x["duration_min"]), 10), strconv.FormatInt(toInt64(x["rpe"]), 10), distS,
-			strconv.FormatInt(toInt64(x["explosive"]), 10), strconv.FormatInt(toInt64(x["points"]), 10), x["notes"].(string),
-			x["ex"].(string), setNo, w10, strconv.FormatInt(toInt64(x["reps"]), 10), rpe10, x["skind"].(string),
-		})
+		if rv, ok := a["review"].(M); ok {
+			extras = append(extras, itoa(rv["rating"]), rv["good"].(string), rv["mistakes"].(string), rv["tips"].(string))
+		} else {
+			extras = append(extras, "", "", "", "")
+		}
+		sets, _ := a["sets"].([]M)
+		items, _ := a["items"].([]M)
+		emit := func(mid []string, drill []string) {
+			row := append(append(append([]string{}, base...), mid...), extras...)
+			_ = cw.Write(append(row, drill...))
+		}
+		noDrill := []string{"", "", "", "", ""}
+		for _, s := range sets {
+			rpe10 := ""
+			if toInt64(s["rpe10"]) > 0 {
+				rpe10 = kg1(toInt64(s["rpe10"]))
+			}
+			emit([]string{s["ex_name"].(string), strconv.FormatInt(toInt64(s["pos"])+1, 10), kg1(toInt64(s["w10"])), itoa(s["reps"]), rpe10, s["kind"].(string)}, noDrill)
+		}
+		for _, it := range items {
+			emit([]string{"", "", "", "0", "", ""}, []string{it["name"].(string), itoa(it["sets"]), itoa(it["reps"]), itoa(it["secs"]), it["note"].(string)})
+		}
+		if len(sets) == 0 && len(items) == 0 {
+			emit([]string{"", "", "", "0", "", ""}, noDrill)
+		}
 	}
 	cw.Flush()
 }

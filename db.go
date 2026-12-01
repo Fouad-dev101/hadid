@@ -79,6 +79,37 @@ var schema = []string{
 		protein INTEGER NOT NULL DEFAULT 0,
 		bw10 INTEGER NOT NULL DEFAULT 0,
 		arm_mm INTEGER NOT NULL DEFAULT 0)`,
+	// v0.2: basketball box score, session reviews and drill lists. New tables only, so old files upgrade in place.
+	`CREATE TABLE IF NOT EXISTS bball_stats(
+		activity_id INTEGER PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
+		result TEXT NOT NULL DEFAULT '',
+		team_score INTEGER NOT NULL DEFAULT 0,
+		opp_score INTEGER NOT NULL DEFAULT 0,
+		opponent TEXT NOT NULL DEFAULT '',
+		minutes INTEGER NOT NULL DEFAULT 0,
+		pts INTEGER NOT NULL DEFAULT 0,
+		fgm INTEGER NOT NULL DEFAULT 0, fga INTEGER NOT NULL DEFAULT 0,
+		tpm INTEGER NOT NULL DEFAULT 0, tpa INTEGER NOT NULL DEFAULT 0,
+		ftm INTEGER NOT NULL DEFAULT 0, fta INTEGER NOT NULL DEFAULT 0,
+		oreb INTEGER NOT NULL DEFAULT 0, dreb INTEGER NOT NULL DEFAULT 0,
+		ast INTEGER NOT NULL DEFAULT 0, stl INTEGER NOT NULL DEFAULT 0, blk INTEGER NOT NULL DEFAULT 0,
+		tov INTEGER NOT NULL DEFAULT 0, pf INTEGER NOT NULL DEFAULT 0)`,
+	`CREATE TABLE IF NOT EXISTS reviews(
+		activity_id INTEGER PRIMARY KEY REFERENCES activities(id) ON DELETE CASCADE,
+		rating INTEGER NOT NULL DEFAULT 0,
+		good TEXT NOT NULL DEFAULT '',
+		mistakes TEXT NOT NULL DEFAULT '',
+		tips TEXT NOT NULL DEFAULT '')`,
+	`CREATE TABLE IF NOT EXISTS activity_items(
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		activity_id INTEGER NOT NULL REFERENCES activities(id) ON DELETE CASCADE,
+		pos INTEGER NOT NULL,
+		name TEXT NOT NULL,
+		sets INTEGER NOT NULL DEFAULT 0,
+		reps INTEGER NOT NULL DEFAULT 0,
+		secs INTEGER NOT NULL DEFAULT 0,
+		note TEXT NOT NULL DEFAULT '')`,
+	`CREATE INDEX IF NOT EXISTS idx_items_act ON activity_items(activity_id)`,
 }
 
 func openDB() error {
@@ -106,7 +137,17 @@ func openDB() error {
 			return fmt.Errorf("schema: %w", err)
 		}
 	}
+	if err := migrate(); err != nil {
+		return err
+	}
 	return seedIfEmpty()
+}
+
+// migrate upgrades data created by older versions. Safe to run on every start.
+func migrate() error {
+	// v0.2: the old default plate set included 25 kg plates; most gyms (including his) top out at 20 kg.
+	_, err := db.Exec(`UPDATE settings SET v='20,15,10,5,2.5,1.25' WHERE k='plates' AND v='25,20,15,10,5,2.5,1.25'`)
+	return err
 }
 
 type exSeed struct {
@@ -140,7 +181,7 @@ var defaultSettings = map[string]string{
 	"rest_auto":  "1",
 	"rest_beep":  "1",
 	"bar_kg":     "20",
-	"plates":     "25,20,15,10,5,2.5,1.25",
+	"plates":     "20,15,10,5,2.5,1.25",
 	"nudge_hour": "20",
 	"week_goal":  "4",
 	"reduce_fx":  "0",

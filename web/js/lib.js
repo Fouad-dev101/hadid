@@ -75,7 +75,20 @@ const fmtPace = (distM, min) => {
   return `${Math.floor(spk / 60)}:${pad(Math.round(spk % 60) === 60 ? 59 : Math.round(spk % 60))}`;
 };
 const loadOf = a => (a.duration_min || 0) * (a.rpe || 0);
-const KIND = { lift: 'Lifting', run: 'Run', basketball: 'Basketball', other: 'Other', rest: 'Rest day' };
+const KIND = { lift: 'Lifting', run: 'Run', basketball: 'Basketball', mobility: 'Rehab & mobility', other: 'Other', rest: 'Rest day' };
+const KIND_TAG = { lift: 'Lifting', run: 'Running', basketball: 'Basketball', mobility: 'Rehab', other: 'Other' };
+const KIND_SHORT = { lift: 'Lifting', run: 'Running', basketball: 'Basketball', mobility: 'Rehab & mobility', other: 'Other' };
+const fmtDur = min => HadidStats.fmtDur(min);
+// total weight lifted (tenths of kg x reps) shown in the user's unit
+function fmtVol(v10) { const kg = v10 / 10, v = unit() === 'lb' ? kg * 2.20462 : kg; return Math.round(v).toLocaleString('en-US') + ' ' + unit(); }
+const volNum = v10 => Math.round((unit() === 'lb' ? (v10 / 10) * 2.20462 : v10 / 10));
+// small "+12%" / "-5%" tag comparing this week with last week (null = nothing to compare with)
+function deltaTag(cur, prev) {
+  const d = HadidStats.delta(cur, prev);
+  if (d === null) return H`<em class="delta up">new</em>`;
+  if (d === 0) return H`<em class="delta">same</em>`;
+  return H`<em class="delta ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d)}%</em>`;
+}
 const MUSCLES = ['chest', 'upper_chest', 'back', 'traps', 'shoulders', 'rear_delts', 'biceps', 'triceps', 'forearms', 'quads', 'hamstrings', 'glutes', 'calves', 'core', 'other'];
 const muscleName = m => ({ upper_chest: 'Upper chest', rear_delts: 'Rear delts' }[m] || (m.charAt(0).toUpperCase() + m.slice(1)));
 const EQUIP = ['barbell', 'dumbbell', 'cable', 'smith', 'machine', 'bodyweight'];
@@ -195,7 +208,6 @@ function plateDial(o) {
     <circle class="d-track" cx="200" cy="200" r="132"/>
     <circle class="d-arc" cx="200" cy="200" r="132" style="--c:${C};--f:${C * (1 - frac)}" transform="rotate(-90 200 200)"/>
     <circle class="d-hub" cx="200" cy="200" r="112"/>
-    <text class="d-kufi" x="200" y="248" text-anchor="middle">حديد</text>
     <text class="d-sub" x="200" y="138" text-anchor="middle">${o.sub || ''}</text>
     <text class="d-big" x="200" y="205" text-anchor="middle">${o.l1 || 'LOG'}</text>
     <text class="d-big" x="200" y="262" text-anchor="middle">${o.l2 || 'TODAY'}</text>
@@ -242,7 +254,10 @@ function barChart(groups, o) {
   o = o || {};
   const w = o.w || 640, h = o.h || 200, m = { l: 40, r: 8, t: 10, b: 24 };
   const tot = groups.map(g => g.parts.reduce((s, p) => s + p.v, 0));
-  const hi = Math.max(1, ...tot) * 1.1, bw = (w - m.l - m.r) / groups.length;
+  // round axis steps (0, 5, 10, 15 ...) instead of odd ones like 8.2k
+  const rawStep = Math.max(1, ...tot) / 3, pow = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const step = ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(k => k * pow >= rawStep - 1e-9) || 10) * pow;
+  const hi = step * 3, bw = (w - m.l - m.r) / groups.length;
   const fmt = o.yFmt || (v => Math.round(v));
   let out = '';
   for (let i = 0; i <= 3; i++) {

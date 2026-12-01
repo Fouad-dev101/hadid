@@ -39,3 +39,15 @@ Split the first push so the history reads like a build log:
     `.github/workflows/*`, `release/`, `mobile/tools/ci-parity.sh`
 17. `docs: releasing guide, license, third-party notices`
     `docs/RELEASING.md`, `LICENSE`, `THIRD_PARTY.md`
+18. `fix(ui): remove overlapping arabic text in the plate dial, show the live preview under the sets box on phones`
+    `web/js/lib.js`, `web/js/app.js`, `web/css/app.css`
+19. `docs: showcase banner, screenshots, badges, github setup guide`
+    `README.md`, `docs/`
+20. `feat(core): box score, reviews and drill lists (new tables, old data untouched), bulk import, plates default without 25 kg`
+    `db.go`, `api.go`, `demo.go`, `mobile/src/store.js`
+21. `feat(ui): hours and weight lifted dashboard, stats screen, box score entry, review, rehab and mobility section`
+    `web/js/stats.js`, `web/js/logextra.js`, `web/js/drills.js`, `web/js/app.js`, `web/js/views.js`, `web/css/app.css`
+22. `feat(import): restore logs from a csv export`
+    `web/js/csvimport.js`, `tests/import_test.js`
+23. `test: upgrade, stats, drills, import and ui tests`
+    `tests/`, `mobile/tests/`
